@@ -1,0 +1,628 @@
+"""STAR-CCM+ 2506 Java macro builders for the full end-to-end CFD pipeline."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+from starccm_connector.runner import JSON_END_MARKER, JSON_START_MARKER
+
+
+def _esc(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def build_import_cad_macro(
+    cad_path: str | Path,
+    class_name: str = "ImportCadGeometryMacro",
+) -> str:
+    """Import a CAD file (.step, .x_t, .sldprt, .stl) as Geometry Parts."""
+    path_str = _esc(str(Path(cad_path).resolve()))
+    return f"""package star.macro;
+
+import java.util.*;
+import star.common.*;
+import star.meshing.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        PartImportManager importMgr = sim.get(PartImportManager.class);
+        importMgr.importCadPart2("{path_str}", "SharpEdges", 30.0, 2, true, 1.0E-5, true, false, false, false, true, false, false);
+
+        StringBuilder partsJson = new StringBuilder("[");
+        int i = 0;
+        for (GeometryPart p : sim.get(SimulationPartManager.class).getParts()) {{
+            if (i++ > 0) partsJson.append(", ");
+            partsJson.append("\\"").append(esc(p.getPresentationName())).append("\\"");
+        }}
+        partsJson.append("]");
+
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"imported_file\\": \\"{path_str}\\", \\"parts\\": " + partsJson.toString() + "}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+
+    private static String esc(String s) {{
+        if (s == null) return "";
+        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
+    }}
+}}
+"""
+
+
+def build_fluid_domain_macro(
+    domain_name: str,
+    min_corner: tuple[float, float, float],
+    max_corner: tuple[float, float, float],
+    subtract_parts: list[str] | None = None,
+    refinement_boxes: list[dict[str, object]] | None = None,
+    class_name: str = "BuildFluidDomainMacro",
+) -> str:
+    """Create a native SimpleBlockPart fluid domain, optional refinement boxes, and boolean subtract."""
+    d_name = _esc(domain_name)
+    sub_list = subtract_parts or []
+    sub_names_java = ", ".join(f'"{_esc(p)}"' for p in sub_list)
+
+    ref_code_lines: list[str] = []
+    for idx, box in enumerate(refinement_boxes or []):
+        rname = _esc(str(box.get("name", f"Refinement_Box_{idx + 1}")))
+        bmin = box.get("min_corner", [0.0, 0.0, 0.0])
+        bmax = box.get("max_corner", [1.0, 1.0, 1.0])
+        ref_code_lines.append(
+            f"""        SimpleBlockPart ref_{idx} = factory.createNewBlockPart(partMgr);
+        ref_{idx}.setPresentationName("{rname}");
+        ref_{idx}.getCorner1().setCoordinate(units_m, units_m, units_m, new DoubleVector(new double[] {{{bmin[0]}, {bmin[1]}, {bmin[2]}}}));
+        ref_{idx}.getCorner2().setCoordinate(units_m, units_m, units_m, new DoubleVector(new double[] {{{bmax[0]}, {bmax[1]}, {bmax[2]}}}));
+        ref_{idx}.rebuildSimpleShapePart();"""
+        )
+    ref_code = "\n".join(ref_code_lines)
+
+    return f"""package star.macro;
+
+import java.util.*;
+import star.common.*;
+import star.base.neo.*;
+import star.meshing.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        Units units_m = sim.getUnitsManager().getPreferredUnits(Dimensions.Builder().length(1).build());
+        SimulationPartManager partMgr = sim.get(SimulationPartManager.class);
+        MeshPartFactory factory = sim.get(MeshPartFactory.class);
+
+        SimpleBlockPart domain = factory.createNewBlockPart(partMgr);
+        domain.setPresentationName("{d_name}");
+        domain.getCorner1().setCoordinate(units_m, units_m, units_m, new DoubleVector(new double[] {{{min_corner[0]}, {min_corner[1]}, {min_corner[2]}}}));
+        domain.getCorner2().setCoordinate(units_m, units_m, units_m, new DoubleVector(new double[] {{{max_corner[0]}, {max_corner[1]}, {max_corner[2]}}}));
+        domain.rebuildSimpleShapePart();
+
+{ref_code}
+
+        List<String> subtractTargets = Arrays.asList({sub_names_java});
+        boolean subtracted = false;
+        if (!subtractTargets.isEmpty()) {{
+            List<GeometryPart> opParts = new ArrayList<>();
+            opParts.add(domain);
+            for (String targetName : subtractTargets) {{
+                GeometryPart gp = partMgr.getPart(targetName);
+                if (gp != null) opParts.add(gp);
+            }}
+            if (opParts.size() > 1) {{
+                SubtractPartsOperation subOp = (SubtractPartsOperation) sim.get(MeshOperationManager.class).createSubtractPartsOperation(opParts);
+                subOp.setPresentationName("Subtract_" + "{d_name}");
+                subOp.getTargetPartManager().setObjects(domain);
+                subOp.execute();
+                subtracted = true;
+            }}
+        }}
+
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"domain_name\\": \\"{d_name}\\", \\"subtracted\\": " + subtracted + ", \\"refinement_box_count\\": {len(refinement_boxes or [])}}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+}}
+"""
+
+
+def build_configure_mesh_macro(
+    part_names: list[str],
+    mesher: Literal["polyhedral", "trimmed"] = "polyhedral",
+    base_size_m: float = 0.05,
+    prism_layers: int = 8,
+    first_layer_thickness_m: float = 1.0e-4,
+    total_prism_thickness_m: float = 0.005,
+    auto_surface_repair: bool = True,
+    execute_now: bool = False,
+    class_name: str = "ConfigureMeshPipelineMacro",
+) -> str:
+    """Configure an Automated Mesh Operation with Surface Remesher + Polyhedral/Trimmed + Prism Layers."""
+    vol_mesher_id = (
+        "star.dualmesher.DualAutoMesher"
+        if mesher == "polyhedral"
+        else "star.trimmer.TrimmerAutoMesher"
+    )
+    mesher_ids = ['"star.resurfacer.ResurfacerAutoMesher"']
+    if auto_surface_repair:
+        mesher_ids.append('"star.resurfacer.AutomaticSurfaceRepairAutoMesher"')
+    mesher_ids.append(f'"{vol_mesher_id}"')
+    if prism_layers > 0:
+        mesher_ids.append('"star.prismmesher.PrismAutoMesher"')
+
+    mesher_array = ", ".join(mesher_ids)
+    parts_array = ", ".join(f'"{_esc(p)}"' for p in part_names)
+    exec_flag = "true" if execute_now else "false"
+
+    return f"""package star.macro;
+
+import java.util.*;
+import star.common.*;
+import star.base.neo.*;
+import star.meshing.*;
+import star.prismmesher.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        SimulationPartManager partMgr = sim.get(SimulationPartManager.class);
+        List<GeometryPart> parts = new ArrayList<>();
+        for (String name : Arrays.asList({parts_array})) {{
+            GeometryPart p = partMgr.getPart(name);
+            if (p != null) parts.add(p);
+        }}
+        if (parts.isEmpty()) {{
+            parts.addAll(partMgr.getParts());
+        }}
+
+        AutoMeshOperation op = sim.get(MeshOperationManager.class).createAutoMeshOperation(
+            new StringVector(new String[] {{{mesher_array}}}),
+            parts
+        );
+        op.setPresentationName("Automated_Mesh_{mesher}");
+
+        Units units_m = sim.getUnitsManager().getPreferredUnits(Dimensions.Builder().length(1).build());
+        op.getDefaultValues().get(BaseSize.class).setValueAndUnits({base_size_m}, units_m);
+
+        if ({prism_layers} > 0) {{
+            NumPrismLayers npl = op.getDefaultValues().get(NumPrismLayers.class);
+            npl.getNumLayersValue().getQuantity().setValue({prism_layers});
+            PrismThickness pt = op.getDefaultValues().get(PrismThickness.class);
+            pt.getRelativeOrAbsoluteOption().setSelected(RelativeOrAbsoluteOption.Type.ABSOLUTE);
+            pt.getAbsoluteSizeValue().setValueAndUnits({total_prism_thickness_m}, units_m);
+        }}
+
+        if ({exec_flag}) {{
+            op.execute();
+        }}
+
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"operation_name\\": \\"" + op.getPresentationName() + "\\", \\"mesher\\": \\"{mesher}\\", \\"base_size_m\\": {base_size_m}, \\"prism_layers\\": {prism_layers}, \\"first_layer_thickness_m\\": {first_layer_thickness_m}, \\"executed\\": {exec_flag}}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+}}
+"""
+
+
+def build_configure_physics_macro(
+    continuum_name: str = "Fluid_Physics",
+    time_model: Literal["steady", "unsteady"] = "steady",
+    flow_model: Literal["segregated", "coupled"] = "segregated",
+    density_model: Literal["constant", "ideal_gas"] = "constant",
+    turbulence_model: Literal["k_omega_sst", "realizable_k_epsilon", "spalart_allmaras", "laminar"] = "k_omega_sst",
+    class_name: str = "ConfigurePhysicsContinuumMacro",
+) -> str:
+    """Create and configure a RANS/Laminar PhysicsContinuum with curated v2506 models."""
+    cname = _esc(continuum_name)
+    time_cls = "SteadyModel.class" if time_model == "steady" else "ImplicitUnsteadyModel.class"
+    flow_cls = "SegregatedFlowModel.class" if flow_model == "segregated" else "CoupledFlowModel.class"
+    dens_cls = "ConstantDensityModel.class" if density_model == "constant" else "IdealGasModel.class"
+
+    turb_lines: list[str] = []
+    if turbulence_model == "laminar":
+        turb_lines.append("        pc.enable(LaminarModel.class);")
+    elif turbulence_model == "k_omega_sst":
+        turb_lines.extend([
+            "        pc.enable(TurbulentModel.class);",
+            "        pc.enable(RansTurbulenceModel.class);",
+            "        pc.enable(KOmegaTurbulence.class);",
+            "        pc.enable(SstKwTurbModel.class);",
+            "        pc.enable(KwAllYplusWallTreatment.class);",
+        ])
+    elif turbulence_model == "realizable_k_epsilon":
+        turb_lines.extend([
+            "        pc.enable(TurbulentModel.class);",
+            "        pc.enable(RansTurbulenceModel.class);",
+            "        pc.enable(KEpsilonTurbulence.class);",
+            "        pc.enable(RkeTwoLayerTurbModel.class);",
+            "        pc.enable(KeTwoLayerAllYplusWallTreatment.class);",
+        ])
+    elif turbulence_model == "spalart_allmaras":
+        turb_lines.extend([
+            "        pc.enable(TurbulentModel.class);",
+            "        pc.enable(RansTurbulenceModel.class);",
+            "        pc.enable(SpalartAllmarasTurbulence.class);",
+            "        pc.enable(SaAllYplusWallTreatment.class);",
+        ])
+    turb_code = "\n".join(turb_lines)
+
+    return f"""package star.macro;
+
+import star.common.*;
+import star.metrics.*;
+import star.flow.*;
+import star.material.*;
+import star.segregatedflow.*;
+import star.coupledflow.*;
+import star.turbulence.*;
+import star.kwturb.*;
+import star.keturb.*;
+import star.saturb.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        PhysicsContinuum pc = sim.getContinuumManager().createContinuum(PhysicsContinuum.class);
+        pc.setPresentationName("{cname}");
+
+        pc.enable(ThreeDimensionalModel.class);
+        pc.enable({time_cls});
+        pc.enable(SingleComponentGasModel.class);
+        pc.enable({flow_cls});
+        pc.enable({dens_cls});
+{turb_code}
+
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"continuum_name\\": \\"{cname}\\", \\"time_model\\": \\"{time_model}\\", \\"flow_model\\": \\"{flow_model}\\", \\"density_model\\": \\"{density_model}\\", \\"turbulence_model\\": \\"{turbulence_model}\\"}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+}}
+"""
+
+
+def build_set_boundary_condition_macro(
+    region_name: str,
+    boundary_name: str,
+    bc_type: Literal[
+        "velocity_inlet",
+        "mass_flow_inlet",
+        "pressure_outlet",
+        "stagnation_inlet",
+        "free_stream",
+        "wall",
+        "symmetry",
+    ],
+    value: float | None = None,
+    class_name: str = "SetBoundaryConditionMacro",
+) -> str:
+    """Set a boundary type and primary physical value (velocity, mass flow, pressure) on a boundary."""
+    rname = _esc(region_name)
+    bname = _esc(boundary_name)
+    bc_class_map = {
+        "velocity_inlet": "InletBoundary.class",
+        "mass_flow_inlet": "MassFlowBoundary.class",
+        "pressure_outlet": "PressureBoundary.class",
+        "stagnation_inlet": "StagnationBoundary.class",
+        "free_stream": "FreeStreamBoundary.class",
+        "wall": "WallBoundary.class",
+        "symmetry": "SymmetryBoundary.class",
+    }
+    bc_cls = bc_class_map[bc_type]
+
+    val_code = ""
+    if value is not None:
+        if bc_type == "velocity_inlet":
+            val_code = f"""        VelocityMagnitudeProfile vmp = b.getValues().get(VelocityMagnitudeProfile.class);
+        vmp.getMethod(ConstantScalarProfileMethod.class).getQuantity().setValue({value});"""
+        elif bc_type == "mass_flow_inlet":
+            val_code = f"""        MassFlowRateProfile mfp = b.getValues().get(MassFlowRateProfile.class);
+        mfp.getMethod(ConstantScalarProfileMethod.class).getQuantity().setValue({value});"""
+        elif bc_type == "pressure_outlet":
+            val_code = f"""        StaticPressureProfile spp = b.getValues().get(StaticPressureProfile.class);
+        spp.getMethod(ConstantScalarProfileMethod.class).getQuantity().setValue({value});"""
+
+    return f"""package star.macro;
+
+import star.common.*;
+import star.metrics.*;
+import star.flow.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        Region r = sim.getRegionManager().getRegion("{rname}");
+        Boundary b = r.getBoundaryManager().getBoundary("{bname}");
+        b.setBoundaryType(sim.get(ConditionTypeManager.class).get({bc_cls}));
+{val_code}
+
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"region\\": \\"{rname}\\", \\"boundary\\": \\"{bname}\\", \\"bc_type\\": \\"{bc_type}\\", \\"value\\": {value if value is not None else 'null'}}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+}}
+"""
+
+
+def build_create_report_macro(
+    report_name: str,
+    report_type: Literal["force", "force_coefficient", "mass_flow", "area_average", "max", "min"],
+    region_name: str,
+    boundary_names: list[str],
+    field_function: str | None = None,
+    direction: tuple[float, float, float] = (1.0, 0.0, 0.0),
+    class_name: str = "CreateReportAndMonitorMacro",
+) -> str:
+    """Create a report + monitor (and plot) on specified boundaries."""
+    rep_name = _esc(report_name)
+    rname = _esc(region_name)
+    bnames = ", ".join(f'"{_esc(b)}"' for b in boundary_names)
+    ff_name = _esc(field_function or "Pressure")
+
+    if report_type == "force":
+        create_block = f"""        ForceReport rep = sim.getReportManager().createReport(ForceReport.class);
+        rep.getDirection().setComponents({direction[0]}, {direction[1]}, {direction[2]});"""
+    elif report_type == "force_coefficient":
+        create_block = f"""        ForceCoefficientReport rep = sim.getReportManager().createReport(ForceCoefficientReport.class);
+        rep.getDirection().setComponents({direction[0]}, {direction[1]}, {direction[2]});"""
+    elif report_type == "mass_flow":
+        create_block = "        MassFlowReport rep = sim.getReportManager().createReport(MassFlowReport.class);"
+    elif report_type == "max":
+        create_block = f"""        MaxReport rep = sim.getReportManager().createReport(MaxReport.class);
+        rep.setFieldFunction(sim.getFieldFunctionManager().getFunction("{ff_name}"));"""
+    elif report_type == "min":
+        create_block = f"""        MinReport rep = sim.getReportManager().createReport(MinReport.class);
+        rep.setFieldFunction(sim.getFieldFunctionManager().getFunction("{ff_name}"));"""
+    else:
+        create_block = f"""        AreaAverageReport rep = sim.getReportManager().createReport(AreaAverageReport.class);
+        rep.setFieldFunction(sim.getFieldFunctionManager().getFunction("{ff_name}"));"""
+
+    return f"""package star.macro;
+
+import java.util.*;
+import star.common.*;
+import star.base.neo.*;
+import star.base.report.*;
+import star.flow.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        Region r = sim.getRegionManager().getRegion("{rname}");
+        List<NamedObject> targets = new ArrayList<>();
+        for (String bName : Arrays.asList({bnames})) {{
+            Boundary b = r.getBoundaryManager().getBoundary(bName);
+            if (b != null) targets.add(b);
+        }}
+
+{create_block}
+        rep.setPresentationName("{rep_name}");
+        if (!targets.isEmpty()) {{
+            rep.getParts().setObjects(targets);
+        }}
+        ReportMonitor monitor = rep.createMonitor();
+        monitor.setPresentationName("{rep_name}_Monitor");
+
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"report_name\\": \\"{rep_name}\\", \\"report_type\\": \\"{report_type}\\", \\"monitor_name\\": \\"" + monitor.getPresentationName() + "\\"}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+}}
+"""
+
+
+def build_tune_solver_macro(
+    velocity_urf: float | None = None,
+    pressure_urf: float | None = None,
+    courant_number: float | None = None,
+    class_name: str = "TuneSolverSettingsMacro",
+) -> str:
+    """Adjust Segregated or Coupled Flow solver URFs / Courant number."""
+    lines: list[str] = []
+    if velocity_urf is not None:
+        lines.append(
+            f"""        try {{
+            SegregatedFlowSolver sfs = sim.getSolverManager().getSolver(SegregatedFlowSolver.class);
+            sfs.getVelocitySolver().setUrf({velocity_urf});
+        }} catch (Exception ignored) {{}}"""
+        )
+    if pressure_urf is not None:
+        lines.append(
+            f"""        try {{
+            SegregatedFlowSolver sfs = sim.getSolverManager().getSolver(SegregatedFlowSolver.class);
+            sfs.getPressureSolver().setUrf({pressure_urf});
+        }} catch (Exception ignored) {{}}"""
+        )
+    if courant_number is not None:
+        lines.append(
+            f"""        try {{
+            CoupledImplicitSolver cis = sim.getSolverManager().getSolver(CoupledImplicitSolver.class);
+            cis.setCFL({courant_number});
+        }} catch (Exception ignored) {{}}"""
+        )
+    body = "\n".join(lines) if lines else "        // Read-only solver check"
+
+    return f"""package star.macro;
+
+import star.common.*;
+import star.segregatedflow.*;
+import star.coupledflow.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+{body}
+
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"velocity_urf\\": {velocity_urf if velocity_urf is not None else 'null'}, \\"pressure_urf\\": {pressure_urf if pressure_urf is not None else 'null'}, \\"courant_number\\": {courant_number if courant_number is not None else 'null'}}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+}}
+"""
+
+
+def build_run_solver_chunk_macro(
+    steps: int,
+    residuals_png_path: Path | None = None,
+    save_after: bool = True,
+    class_name: str = "RunSolverChunkMacro",
+) -> str:
+    """Run the solver for N iterations, export residual plot PNG, and return monitor values."""
+    png_str = _esc(str(residuals_png_path.resolve())) if residuals_png_path else ""
+    save_code = "        sim.saveState(sim.getSessionPath());" if save_after else ""
+
+    return f"""package star.macro;
+
+import java.util.*;
+import star.common.*;
+import star.base.report.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        sim.getSimulationIterator().step({steps});
+{save_code}
+
+        List<String> exportedImages = new ArrayList<>();
+        String pngTarget = "{png_str}";
+        if (!pngTarget.isEmpty()) {{
+            for (StarPlot plot : sim.getPlotManager().getPlots()) {{
+                if (plot.getPresentationName().toLowerCase().contains("residual")) {{
+                    try {{
+                        plot.encode(pngTarget, "png", 1280, 720);
+                        exportedImages.add(pngTarget);
+                    }} catch (Exception ex) {{
+                        sim.println("Residual plot export warning: " + ex.getMessage());
+                    }}
+                    break;
+                }}
+            }}
+        }}
+
+        StringBuilder repJson = new StringBuilder("{{");
+        int rIdx = 0;
+        for (Report rep : sim.getReportManager().getObjects()) {{
+            try {{
+                double val = rep.getReportMonitorValue();
+                if (rIdx++ > 0) repJson.append(", ");
+                repJson.append("\\"").append(esc(rep.getPresentationName())).append("\\": ").append(val);
+            }} catch (Exception ignored) {{}}
+        }}
+        repJson.append("}}");
+
+        StringBuilder imgJson = new StringBuilder("[");
+        for (int i = 0; i < exportedImages.size(); i++) {{
+            if (i > 0) imgJson.append(", ");
+            imgJson.append("\\"").append(esc(exportedImages.get(i))).append("\\"");
+        }}
+        imgJson.append("]");
+
+        int curIter = sim.getSimulationIterator().getCurrentIteration();
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"current_iteration\\": " + curIter + ", \\"steps_executed\\": {steps}, \\"reports\\": " + repJson.toString() + ", \\"exported_images\\": " + imgJson.toString() + "}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+
+    private static String esc(String s) {{
+        if (s == null) return "";
+        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
+    }}
+}}
+"""
+
+
+def build_create_section_plane_macro(
+    plane_name: str,
+    origin: tuple[float, float, float],
+    normal: tuple[float, float, float],
+    class_name: str = "CreateSectionPlaneMacro",
+) -> str:
+    """Create a PlaneSection derived part across all regions."""
+    pname = _esc(plane_name)
+    return f"""package star.macro;
+
+import java.util.*;
+import star.common.*;
+import star.base.neo.*;
+import star.vis.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        Units units_m = sim.getUnitsManager().getPreferredUnits(Dimensions.Builder().length(1).build());
+        PlaneSection plane = (PlaneSection) sim.getPartManager().createImplicitPart(
+            new NeoObjectVector(sim.getRegionManager().getRegions().toArray()),
+            new DoubleVector(new double[] {{{normal[0]}, {normal[1]}, {normal[2]}}}),
+            new DoubleVector(new double[] {{{origin[0]}, {origin[1]}, {origin[2]}}}),
+            0, 1, new DoubleVector(new double[] {{0.0}})
+        );
+        plane.setPresentationName("{pname}");
+        plane.getOriginCoordinate().setCoordinate(units_m, units_m, units_m, new DoubleVector(new double[] {{{origin[0]}, {origin[1]}, {origin[2]}}}));
+
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"plane_name\\": \\"{pname}\\", \\"origin\\": [{origin[0]}, {origin[1]}, {origin[2]}], \\"normal\\": [{normal[0]}, {normal[1]}, {normal[2]}]}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+}}
+"""
+
+
+def build_configure_scene_macro(
+    scene_name: str,
+    scene_type: Literal["geometry", "mesh", "scalar", "vector"],
+    export_png_path: Path,
+    field_function: str = "Velocity",
+    camera_preset: Literal["iso", "+x", "-x", "+y", "-y", "+z", "-z"] = "iso",
+    class_name: str = "ConfigureSceneMacro",
+) -> str:
+    """Create or update a Geometry/Mesh/Scalar/Vector scene, orient camera, and export PNG."""
+    sname = _esc(scene_name)
+    ff = _esc(field_function)
+    png_str = _esc(str(export_png_path.resolve()))
+
+    if scene_type == "scalar":
+        disp_code = f"""        ScalarDisplayer disp = scene.getDisplayerManager().createScalarDisplayer("Scalar");
+        disp.getScalarDisplayQuantity().setFieldFunction(sim.getFieldFunctionManager().getFunction("{ff}"));
+        disp.getInputParts().setObjects(sim.getRegionManager().getRegions());"""
+    elif scene_type == "vector":
+        disp_code = f"""        VectorDisplayer disp = scene.getDisplayerManager().createVectorDisplayer("Vector");
+        disp.getVectorDisplayQuantity().setFieldFunction(sim.getFieldFunctionManager().getFunction("{ff}"));
+        disp.getInputParts().setObjects(sim.getRegionManager().getRegions());"""
+    elif scene_type == "mesh":
+        disp_code = """        PartDisplayer disp = scene.getDisplayerManager().createPartDisplayer("Mesh", -1, 4);
+        disp.setMesh(true);
+        disp.getInputParts().setObjects(sim.getRegionManager().getRegions());"""
+    else:
+        disp_code = """        PartDisplayer disp = scene.getDisplayerManager().createPartDisplayer("Geometry", -1, 4);
+        disp.setSurface(true);
+        disp.getInputParts().setObjects(sim.getRegionManager().getRegions());"""
+
+    return f"""package star.macro;
+
+import star.common.*;
+import star.vis.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        Scene scene = sim.getSceneManager().createScene("{sname}");
+        scene.initializeAndWait();
+{disp_code}
+        scene.resetCamera();
+        scene.printAndWait("{png_str}", 1, 1280, 720, true, false);
+
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"scene_name\\": \\"{sname}\\", \\"scene_type\\": \\"{scene_type}\\", \\"camera_preset\\": \\"{camera_preset}\\", \\"exported_images\\": [\\"{png_str}\\"]}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+}}
+"""
