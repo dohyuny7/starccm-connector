@@ -20,6 +20,7 @@ from starccm_connector.macros import (
 from starccm_connector.models import RepairStrategy, SessionMode, SessionTarget
 from starccm_connector.runner import MockStarRunner, RealStarRunner, extract_json_payload
 from starccm_connector.server import build_server
+from starccm_connector.userguide import UserGuideIndex
 
 
 def test_checkpoint_import_snapshot_and_rollback(tmp_path: Path) -> None:
@@ -153,6 +154,8 @@ async def test_mcp_server_registers_all_milestone1_tools(tmp_path: Path) -> None
         "get_connector_status",
         "search_starccm_api",
         "get_starccm_class_doc",
+        "search_starccm_user_guide",
+        "read_starccm_user_guide_page",
         "compile_java_macro",
         "import_sim_to_sandbox",
         "create_sim_checkpoint",
@@ -187,3 +190,28 @@ def test_real_v2506_macro_templates_compile_with_javac(tmp_path: Path) -> None:
     bad = compiler.compile_source("package star.macro; public class BrokenMacro { void x() { int a = ; } }")
     assert not bad.success
     assert bad.errors
+
+
+def test_synthetic_user_guide_search_and_read(tmp_path: Path) -> None:
+    idx_dir = tmp_path / "oxygen-webhelp" / "app" / "search" / "index"
+    idx_dir.mkdir(parents=True)
+    (idx_dir / "htmlFileInfoList.js").write_text(
+        'var htmlFileInfoList = ["GUID-1.html@@@Repairing Pierced Faces@@@Fix pierced faces with Surface Wrapper."];',
+        encoding="utf-8",
+    )
+    (idx_dir / "index-1.js").write_text(
+        'var index1 = {"pierced":"0*5*1","wrapper":"0*3*2"};',
+        encoding="utf-8",
+    )
+    (tmp_path / "GUID-1.html").write_text(
+        "<html><body><main><h1>Repairing Pierced Faces</h1><p>Use Surface Wrapper to close leaks.</p></main></body></html>",
+        encoding="utf-8",
+    )
+
+    ug = UserGuideIndex(tmp_path)
+    hits = ug.search("pierced faces")
+    assert hits and hits[0]["page"] == "GUID-1.html"
+
+    page = ug.read_page("GUID-1.html")
+    assert page["found"] is True
+    assert "Surface Wrapper" in page["content"]

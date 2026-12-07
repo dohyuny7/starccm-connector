@@ -13,6 +13,7 @@ from starccm_connector.diagnostics import DiagnosticsService
 from starccm_connector.javadoc import JavadocIndex
 from starccm_connector.models import RepairStrategy, SessionMode, SessionTarget
 from starccm_connector.runner import create_runner
+from starccm_connector.userguide import UserGuideIndex
 
 
 def build_server(config: ConnectorConfig | None = None) -> MCPServer:
@@ -21,6 +22,7 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
     runner = create_runner(cfg)
     checkpoints = CheckpointManager(cfg.sandbox_dir)
     javadoc = JavadocIndex(cfg.javadoc_dir)
+    user_guide = UserGuideIndex(cfg.user_guide_dir)
     compiler = MacroCompiler(cfg)
     diagnostics = DiagnosticsService(cfg, runner, checkpoints, compiler)
 
@@ -47,6 +49,7 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         return {
             **cfg.summary(),
             "javadoc_available": javadoc.available,
+            "user_guide_available": user_guide.available,
             "javac_available": compiler.available,
             "checkpoints_count": len(checkpoints.list_checkpoints()),
         }
@@ -68,6 +71,16 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
     ) -> dict[str, Any]:
         """Read class description and exact method signatures from the local STAR-CCM+ 2506 Javadoc."""
         return javadoc.get_doc(class_or_path=class_or_path, method_filter=method_filter, max_chars=max_chars)
+
+    @mcp.tool()
+    def search_starccm_user_guide(query: str, limit: int = 12) -> list[dict[str, Any]]:
+        """Search all 7,000+ pages of the local STAR-CCM+ 2506 HTML User Guide for GUI workflows, physics, meshing, and error troubleshooting."""
+        return user_guide.search(query=query, limit=limit)
+
+    @mcp.tool()
+    def read_starccm_user_guide_page(page: str, max_chars: int = 12000) -> dict[str, Any]:
+        """Read the full cleaned text, GUI instructions, and notes from a specific STAR-CCM+ 2506 User Guide HTML page."""
+        return user_guide.read_page(page=page, max_chars=max_chars)
 
     @mcp.tool()
     def compile_java_macro(java_source: str, class_name: str | None = None) -> dict[str, Any]:

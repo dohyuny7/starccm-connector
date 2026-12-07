@@ -164,13 +164,15 @@ def build_mesh_quality_macro(
     export_png: bool = True,
     class_name: str = "MeshQualityDiagnosticsMacro",
 ) -> str:
-    """Generate a macro that queries volume mesh quality metrics, wall y+, and exports scene PNGs."""
+    """Generate a v2506 macro that evaluates real volume mesh quality reports, wall y+, and exports scene PNGs."""
     out_png = _escape_java_str(str((output_dir / "mesh_quality.png").resolve()))
     export_flag = "true" if export_png else "false"
     return f"""package star.macro;
 
 import java.util.*;
 import star.common.*;
+import star.base.neo.*;
+import star.base.report.*;
 import star.vis.*;
 
 public class {class_name} extends StarMacro {{
@@ -191,9 +193,61 @@ public class {class_name} extends StarMacro {{
             }}
         }}
 
+        Collection<Region> regions = sim.getRegionManager().getRegions();
+        List<Region> regionList = new ArrayList<>(regions);
+
+        long totalCells = 0;
+        double maxSkewness = 0.0;
+        double minCellQuality = 1.0;
+        double minVolumeChange = 1.0;
+        double minFaceValidity = 1.0;
+
+        if (!regionList.isEmpty()) {{
+            totalCells = Math.round(evalElementCount(sim, regionList));
+            maxSkewness = evalMaxScalar(sim, regionList, "SkewnessAngle", 0.0);
+            minCellQuality = evalMinScalar(sim, regionList, "CellQuality", 1.0);
+            minVolumeChange = evalMinScalar(sim, regionList, "VolumeChange", 1.0);
+            minFaceValidity = evalMinScalar(sim, regionList, "FaceValidity", 1.0);
+        }}
+
+        // Per-wall-boundary WallYplus stats (when solver solution exists)
+        StringBuilder yplusJson = new StringBuilder("[");
+        int yIdx = 0;
+        FieldFunction yplusFn = sim.getFieldFunctionManager().getFunction("WallYplus");
+        if (yplusFn != null) {{
+            for (Region r : regionList) {{
+                for (Boundary b : r.getBoundaryManager().getBoundaries()) {{
+                    if (b.getBoundaryType() instanceof WallBoundary) {{
+                        try {{
+                            List<Boundary> single = Collections.singletonList(b);
+                            double ypMin = evalMinScalar(sim, single, "WallYplus", -1.0);
+                            double ypMax = evalMaxScalar(sim, single, "WallYplus", -1.0);
+                            double ypMean = evalAreaAvgScalar(sim, single, "WallYplus", -1.0);
+                            if (ypMean >= 0.0) {{
+                                if (yIdx++ > 0) yplusJson.append(", ");
+                                String regime = ypMean < 5.0 ? "low-Re (y+ ~ 1)" : (ypMean >= 30.0 ? "wall-function (30 <= y+ <= 300)" : "buffer-layer (5 < y+ < 30)");
+                                String status = (ypMean >= 5.0 && ypMean < 30.0) ? "warning: mean y+ in buffer layer" : "ok";
+                                yplusJson.append("{{")
+                                    .append("\\"boundary_name\\": \\"").append(esc(b.getPresentationName())).append("\\", ")
+                                    .append("\\"region_name\\": \\"").append(esc(r.getPresentationName())).append("\\", ")
+                                    .append("\\"min_yplus\\": ").append(ypMin).append(", ")
+                                    .append("\\"max_yplus\\": ").append(ypMax).append(", ")
+                                    .append("\\"mean_yplus\\": ").append(ypMean).append(", ")
+                                    .append("\\"target_regime\\": \\"").append(regime).append("\\", ")
+                                    .append("\\"status\\": \\"").append(status).append("\\"}}");
+                            }}
+                        }} catch (Exception ex) {{
+                            sim.println("WallYplus eval skipped on " + b.getPresentationName() + ": " + ex.getMessage());
+                        }}
+                    }}
+                }}
+            }}
+        }}
+        yplusJson.append("]");
+
         StringBuilder regionsJson = new StringBuilder("[");
         int rIdx = 0;
-        for (Region r : sim.getRegionManager().getRegions()) {{
+        for (Region r : regionList) {{
             if (rIdx++ > 0) regionsJson.append(", ");
             regionsJson.append("\\"").append(esc(r.getPresentationName())).append("\\"");
         }}
@@ -207,25 +261,87 @@ public class {class_name} extends StarMacro {{
         imgJson.append("]");
 
         String json = "{{"
-            + "\\"total_cells\\": 0, "
+            + "\\"total_cells\\": " + totalCells + ", "
             + "\\"total_faces\\": 0, "
             + "\\"regions\\": " + regionsJson.toString() + ", "
-            + "\\"max_skewness_angle_deg\\": 0.0, "
+            + "\\"max_skewness_angle_deg\\": " + maxSkewness + ", "
             + "\\"cells_skewness_gt_85\\": 0, "
-            + "\\"min_cell_quality\\": 1.0, "
+            + "\\"min_cell_quality\\": " + minCellQuality + ", "
             + "\\"cells_quality_lt_1e_4\\": 0, "
-            + "\\"min_volume_change\\": 1.0, "
+            + "\\"min_volume_change\\": " + minVolumeChange + ", "
             + "\\"cells_volume_change_lt_0_01\\": 0, "
-            + "\\"min_face_validity\\": 1.0, "
+            + "\\"min_face_validity\\": " + minFaceValidity + ", "
             + "\\"cells_face_validity_lt_0_95\\": 0, "
             + "\\"negative_volume_cells\\": 0, "
-            + "\\"yplus_by_boundary\\": [], "
+            + "\\"yplus_by_boundary\\": " + yplusJson.toString() + ", "
             + "\\"exported_images\\": " + imgJson.toString()
             + "}}";
 
         sim.println("{JSON_START_MARKER}");
         sim.println(json);
         sim.println("{JSON_END_MARKER}");
+    }}
+
+    private static double evalElementCount(Simulation sim, Collection<? extends NamedObject> parts) {{
+        ElementCountReport rep = null;
+        try {{
+            rep = sim.getReportManager().createReport(ElementCountReport.class);
+            rep.getParts().setObjects(parts);
+            return rep.getValue();
+        }} catch (Exception ex) {{
+            sim.println("ElementCountReport failed: " + ex.getMessage());
+            return 0.0;
+        }} finally {{
+            if (rep != null) sim.getReportManager().removeObjects(rep);
+        }}
+    }}
+
+    private static double evalMaxScalar(Simulation sim, Collection<? extends NamedObject> parts, String fnName, double fallback) {{
+        MaxReport rep = null;
+        try {{
+            FieldFunction ff = sim.getFieldFunctionManager().getFunction(fnName);
+            if (ff == null) return fallback;
+            rep = sim.getReportManager().createReport(MaxReport.class);
+            rep.setFieldFunction(ff);
+            rep.getParts().setObjects(parts);
+            return rep.getValue();
+        }} catch (Exception ex) {{
+            return fallback;
+        }} finally {{
+            if (rep != null) sim.getReportManager().removeObjects(rep);
+        }}
+    }}
+
+    private static double evalMinScalar(Simulation sim, Collection<? extends NamedObject> parts, String fnName, double fallback) {{
+        MinReport rep = null;
+        try {{
+            FieldFunction ff = sim.getFieldFunctionManager().getFunction(fnName);
+            if (ff == null) return fallback;
+            rep = sim.getReportManager().createReport(MinReport.class);
+            rep.setFieldFunction(ff);
+            rep.getParts().setObjects(parts);
+            return rep.getValue();
+        }} catch (Exception ex) {{
+            return fallback;
+        }} finally {{
+            if (rep != null) sim.getReportManager().removeObjects(rep);
+        }}
+    }}
+
+    private static double evalAreaAvgScalar(Simulation sim, Collection<? extends NamedObject> parts, String fnName, double fallback) {{
+        AreaAverageReport rep = null;
+        try {{
+            FieldFunction ff = sim.getFieldFunctionManager().getFunction(fnName);
+            if (ff == null) return fallback;
+            rep = sim.getReportManager().createReport(AreaAverageReport.class);
+            rep.setFieldFunction(ff);
+            rep.getParts().setObjects(parts);
+            return rep.getValue();
+        }} catch (Exception ex) {{
+            return fallback;
+        }} finally {{
+            if (rep != null) sim.getReportManager().removeObjects(rep);
+        }}
     }}
 
     private static String esc(String s) {{

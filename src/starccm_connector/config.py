@@ -120,6 +120,13 @@ class ConnectorConfig(BaseSettings):
         return candidate if candidate.exists() else None
 
     @property
+    def user_guide_dir(self) -> Path | None:
+        if not self.starccm_dir:
+            return None
+        candidate = self.starccm_dir / "doc" / "en" / "online" / "STARCCMP"
+        return candidate if candidate.exists() else None
+
+    @property
     def javac_executable(self) -> Path | None:
         if not self.install_root:
             return None
@@ -152,6 +159,7 @@ class ConnectorConfig(BaseSettings):
             "starccm_executable": str(self.starccm_executable) if self.starccm_executable else None,
             "javac_executable": str(self.javac_executable) if self.javac_executable else None,
             "javadoc_dir": str(self.javadoc_dir) if self.javadoc_dir else None,
+            "user_guide_dir": str(self.user_guide_dir) if self.user_guide_dir else None,
             "java_classpath_dir_count": len(self.java_classpath_dirs),
             "sandbox_dir": str(self.sandbox_dir),
             "budgets": self.budgets.model_dump(),
