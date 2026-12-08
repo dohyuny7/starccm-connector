@@ -12,11 +12,40 @@ Running log of mistakes, connector bugs, issues that still need fixing, and fixe
 
 ## Open Issues (Needs Fixing)
 
-*(None currently — add new issues discovered during live test sessions here.)*
+*(None currently open.)*
 
 ---
 
 ## Fixed Issues
+
+### 4. Client/batch commands use `-host localhost -port 47827` instead of `-host localhost:47827`
+- **Date:** 2026-12-07
+- **Root cause:** `-port` is only valid for `-server`; STAR-CCM+ clients must connect via `-host <host>:<port>`.
+- **Fix:** Updated `SessionManager.build_gui_attach_command` (`session.py`) and `RealStarRunner.build_command` (`runner.py`) to pass `["-host", f"{host}:{port}"]`.
+
+### 5. High token overhead from unfiltered solver stdout in `run_java_macro` / `run_and_monitor_solver`
+- **Date:** 2026-12-07
+- **Fix:** Added `summarize_solver_stdout` in `runner.py` to keep only first 5 + last 10 iteration lines and key warnings/errors (capped at 3500 chars) while saving full raw stdout/stderr to `.starccm_sandbox/logs/macro_*.log`.
+
+### 6. Curated MCP tools lack native 2D workflow support (`dimension="2d"`)
+- **Date:** 2026-12-07
+- **Fix:** Added `dimension="2d" | "3d"` support to `build_fluid_domain` (`PrepareFor2dOperation`), `configure_mesh_pipeline` (`AutoMeshOperation2d` + `DualAutoMesher2d`/`TrimmerAutoMesher2d`), and `configure_physics_continuum` (`TwoDimensionalModel`), verified with real STAR-CCM+ 2506 `javac`.
+
+### 7. Missing compact STAR-CCM+ 2506 API cheat sheet in MCP instructions
+- **Date:** 2026-12-07
+- **Fix:** Added `STARCCM_MCP_INSTRUCTIONS` to `MCPServer("starccm-connector", instructions=...)` in `server.py` covering `-host host:port`, 2D workflow flags, `CoupledFlowModel`, and recurring v2506 API quirks; also fixed `createScene` to call `setPresentationName`.
+
+### 8. Verbose/redundant JSON payloads in session and tool responses
+- **Date:** 2026-12-07
+- **Fix:** `ActiveSession.to_dict(verbose=False)` now omits `server_command` and `gui_command` arrays by default.
+
+### 9. Noisy Javadoc search results (`ui`/`actions` classes and `@Deprecated` methods)
+- **Date:** 2026-12-07
+- **Fix:** `JavadocIndex.search_api` now filters out `*.ui.*` and `*.actions.*` packages by default (`include_ui=False`, default `limit=12`), and `JavadocIndex.get_doc` filters `@Deprecated` methods by default (`include_deprecated=False`, default `max_chars=3500`).
+
+### 10. Multi-turn round-trip overhead for standard setup/solve/extract workflows
+- **Date:** 2026-12-07
+- **Fix:** Added composite `run_and_extract` MCP tool (steps solver + returns compact JSON of `current_iteration`, `total_cells`, `reports`, `log_path` in one turn), recommended `flow_model="coupled"` for steady laminar/external wakes, and refined `AGENTS.md` subagent delegation thresholds + phase isolation.
 
 ### 1. `stop_starccm_session` left child STAR-CCM+ GUI and MPI server processes alive on Windows
 - **Date:** 2026-12-07

@@ -128,6 +128,7 @@ class PipelineService:
         max_corner: tuple[float, float, float],
         subtract_parts: list[str] | None = None,
         refinement_boxes: list[dict[str, object]] | None = None,
+        dimension: Literal["3d", "2d"] = "3d",
     ) -> dict[str, Any]:
         src = build_fluid_domain_macro(
             domain_name=domain_name,
@@ -135,6 +136,7 @@ class PipelineService:
             max_corner=max_corner,
             subtract_parts=subtract_parts,
             refinement_boxes=refinement_boxes,
+            dimension=dimension,
         )
         return self._run_template("BuildFluidDomainMacro.java", src, target, "build_fluid_domain")
 
@@ -149,6 +151,7 @@ class PipelineService:
         total_prism_thickness_m: float = 0.005,
         auto_surface_repair: bool = True,
         execute_now: bool = False,
+        dimension: Literal["3d", "2d"] = "3d",
     ) -> dict[str, Any]:
         src = build_configure_mesh_macro(
             part_names=part_names,
@@ -159,6 +162,7 @@ class PipelineService:
             total_prism_thickness_m=total_prism_thickness_m,
             auto_surface_repair=auto_surface_repair,
             execute_now=execute_now,
+            dimension=dimension,
         )
         return self._run_template("ConfigureMeshPipelineMacro.java", src, target, "configure_mesh")
 
@@ -170,6 +174,7 @@ class PipelineService:
         flow_model: Literal["segregated", "coupled"] = "segregated",
         density_model: Literal["constant", "ideal_gas"] = "constant",
         turbulence_model: Literal["k_omega_sst", "realizable_k_epsilon", "spalart_allmaras", "laminar"] = "k_omega_sst",
+        dimension: Literal["3d", "2d"] = "3d",
     ) -> dict[str, Any]:
         src = build_configure_physics_macro(
             continuum_name=continuum_name,
@@ -177,6 +182,7 @@ class PipelineService:
             flow_model=flow_model,
             density_model=density_model,
             turbulence_model=turbulence_model,
+            dimension=dimension,
         )
         return self._run_template("ConfigurePhysicsContinuumMacro.java", src, target, "configure_physics")
 

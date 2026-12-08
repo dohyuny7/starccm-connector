@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 from abc import ABC, abstractmethod
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,61 @@ def extract_json_payload(stdout: str) -> dict[str, Any]:
         return json.loads(matches[-1])
     except json.JSONDecodeError:
         return {}
+
+
+_ITER_LINE_RE = re.compile(r"^\s*\d+\s+[-+]?\d+\.\d+(?:[eE][-+]?\d+)?")
+_IMPORTANT_LINE_RE = re.compile(
+    r"(error:|warning:|exception|fatal|diverg|floating point|nan\b|cells:|faces:|report)",
+    re.IGNORECASE,
+)
+
+
+def summarize_solver_stdout(
+    stdout: str,
+    max_head_iters: int = 5,
+    max_tail_iters: int = 10,
+    max_chars: int = 3500,
+    log_path: str | None = None,
+) -> str:
+    """Filter verbose STAR-CCM+ solver stdout to keep only key diagnostics and head/tail iterations."""
+    if not stdout:
+        return ""
+
+    # Strip the JSON marker block from stdout since it is already parsed into payload
+    cleaned = re.sub(
+        rf"{re.escape(JSON_START_MARKER)}.*?{re.escape(JSON_END_MARKER)}",
+        "",
+        stdout,
+        flags=re.DOTALL,
+    )
+    lines = cleaned.splitlines()
+    iter_indices = [i for i, line in enumerate(lines) if _ITER_LINE_RE.match(line)]
+
+    if len(iter_indices) > (max_head_iters + max_tail_iters):
+        keep_iters = set(iter_indices[:max_head_iters]) | set(iter_indices[-max_tail_iters:])
+        omitted = len(iter_indices) - len(keep_iters)
+        first_omitted_idx = iter_indices[max_head_iters]
+        filtered: list[str] = []
+        inserted_marker = False
+        for i, line in enumerate(lines):
+            if i in keep_iters:
+                filtered.append(line)
+            elif _ITER_LINE_RE.match(line):
+                if not inserted_marker and i >= first_omitted_idx:
+                    hint = f" (full log: {log_path})" if log_path else ""
+                    filtered.append(f"... [{omitted} solver iteration lines omitted{hint}] ...")
+                    inserted_marker = True
+            elif _IMPORTANT_LINE_RE.search(line) or len(filtered) < 25 or i >= len(lines) - 15:
+                filtered.append(line)
+        result = "\n".join(filtered).strip()
+    else:
+        result = cleaned.strip()
+
+    if len(result) > max_chars:
+        half = max_chars // 2
+        hint = f" (full log: {log_path})" if log_path else ""
+        result = f"{result[:half]}\n... [truncated{hint}] ...\n{result[-half:]}"
+    return result
 
 
 class StarRunner(ABC):
@@ -67,13 +123,11 @@ class RealStarRunner(StarRunner):
 
         if target.mode == SessionMode.LIVE:
             # Attach batch client to an already-running live STAR-CCM+ server/GUI session.
-            # -noexit is required so the live server/GUI stays open after the macro finishes.
+            # Clients must use -host <host>:<port> (not -port); -noexit keeps the server alive.
             return [
                 str(exe),
                 "-host",
-                target.host,
-                "-port",
-                str(target.port),
+                f"{target.host}:{target.port}",
                 "-noexit",
                 "-batch",
                 str(macro_path),
@@ -125,12 +179,27 @@ class RealStarRunner(StarRunner):
                 )
                 payload = extract_json_payload(proc.stdout)
                 exported = payload.get("exported_images", [])
+
+                # Persist full raw stdout/stderr to sandbox logs and return filtered summary to LLM
+                logs_dir = self.config.sandbox_dir / "logs"
+                logs_dir.mkdir(parents=True, exist_ok=True)
+                ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+                log_file = logs_dir / f"macro_{macro_path.stem}_{ts}.log"
+                log_file.write_text(
+                    f"=== STDOUT ===\n{proc.stdout}\n\n=== STDERR ===\n{proc.stderr}\n",
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                filtered_stdout = summarize_solver_stdout(proc.stdout, log_path=str(log_file))
+                if isinstance(payload, dict) and "log_path" not in payload:
+                    payload["log_path"] = str(log_file)
+
                 return MacroExecutionResult(
                     success=proc.returncode == 0,
                     exit_code=proc.returncode,
                     duration_seconds=duration,
-                    stdout=proc.stdout,
-                    stderr=proc.stderr,
+                    stdout=filtered_stdout,
+                    stderr=proc.stderr[:2000],
                     payload=payload,
                     exported_images=exported if isinstance(exported, list) else [],
                     command=cmd,

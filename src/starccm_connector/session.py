@@ -118,8 +118,8 @@ class ActiveSession:
             return True  # Mock session
         return self.server_process.poll() is None
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
+    def to_dict(self, verbose: bool = False) -> dict[str, Any]:
+        data: dict[str, Any] = {
             "active": self.is_alive(),
             "pid": self.pid,
             "gui_pid": self.gui_pid,
@@ -128,11 +128,13 @@ class ActiveSession:
             "port": self.port,
             "np": self.np,
             "sim_path": self.sim_path,
-            "server_command": self.server_command,
-            "gui_command": self.gui_command,
             "server_log_path": self.server_log_path,
             "gui_log_path": self.gui_log_path,
         }
+        if verbose:
+            data["server_command"] = self.server_command
+            data["gui_command"] = self.gui_command
+        return data
 
 
 class SessionManager:
@@ -193,9 +195,7 @@ class SessionManager:
         return [
             self._exe_str(),
             "-host",
-            host,
-            "-port",
-            str(port),
+            f"{host}:{port}",
         ]
 
     def launch(

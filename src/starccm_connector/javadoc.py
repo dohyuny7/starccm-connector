@@ -26,6 +26,12 @@ def _parse_javadoc_js_array(js_path: Path) -> list[dict[str, Any]]:
         return []
 
 
+def _is_noisy_package(pkg: str) -> bool:
+    """Return True for UI/action packages that are rarely used in headless/batch Java macros."""
+    p = f".{pkg.lower()}."
+    return ".ui." in p or ".actions." in p or ".action." in p
+
+
 class JavadocIndex:
     """Fast in-memory search and HTML parser for local STAR-CCM+ Javadoc."""
 
@@ -58,7 +64,8 @@ class JavadocIndex:
         self,
         query: str,
         kind: Literal["all", "class", "member"] = "all",
-        limit: int = 20,
+        limit: int = 12,
+        include_ui: bool = False,
     ) -> list[dict[str, Any]]:
         """Search STAR-CCM+ Java classes and/or methods by substring (case-insensitive)."""
         if not self.available:
@@ -75,6 +82,8 @@ class JavadocIndex:
                 label = str(item.get("l", ""))
                 pkg = str(item.get("p", ""))
                 if not label or label == "All Classes and Interfaces":
+                    continue
+                if not include_ui and _is_noisy_package(pkg):
                     continue
                 fqn = f"{pkg}.{label}" if pkg else label
                 l_lower = label.lower()
@@ -107,6 +116,8 @@ class JavadocIndex:
                 cls = str(item.get("c", ""))
                 url_frag = str(item.get("u", label))
                 if not label:
+                    continue
+                if not include_ui and _is_noisy_package(pkg):
                     continue
                 combined = f"{cls}.{label}".lower()
                 if q in label.lower() or q in combined:
@@ -163,7 +174,8 @@ class JavadocIndex:
         self,
         class_or_path: str,
         method_filter: str | None = None,
-        max_chars: int = 12_000,
+        max_chars: int = 3_500,
+        include_deprecated: bool = False,
     ) -> dict[str, Any]:
         """Extract clean class header, description, and method signatures from a Javadoc HTML page."""
         if not self.available:
@@ -196,6 +208,10 @@ class JavadocIndex:
                 m_sig = re.sub(r"\s+", " ", sig_m_el.get_text(" ", strip=True))
                 m_ret = re.sub(r"\s+", " ", ret_el.get_text(" ", strip=True))
                 m_desc = re.sub(r"\s+", " ", desc_m_el.get_text(" ", strip=True))
+                if not include_deprecated and (
+                    m_desc.lower().startswith("deprecated") or "@deprecated" in m_desc.lower()
+                ):
+                    continue
                 if method_filter and method_filter.lower() not in m_sig.lower() and method_filter.lower() not in m_desc.lower():
                     continue
                 methods.append(

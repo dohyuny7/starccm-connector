@@ -58,12 +58,14 @@ def build_fluid_domain_macro(
     max_corner: tuple[float, float, float],
     subtract_parts: list[str] | None = None,
     refinement_boxes: list[dict[str, object]] | None = None,
+    dimension: Literal["3d", "2d"] = "3d",
     class_name: str = "BuildFluidDomainMacro",
 ) -> str:
-    """Create a native SimpleBlockPart fluid domain, optional refinement boxes, and boolean subtract."""
+    """Create a native SimpleBlockPart fluid domain, optional refinement boxes, boolean subtract, and optional 2D badge."""
     d_name = _esc(domain_name)
     sub_list = subtract_parts or []
     sub_names_java = ", ".join(f'"{_esc(p)}"' for p in sub_list)
+    is_2d = dimension == "2d"
 
     ref_code_lines: list[str] = []
     for idx, box in enumerate(refinement_boxes or []):
@@ -78,6 +80,18 @@ def build_fluid_domain_macro(
         ref_{idx}.rebuildSimpleShapePart();"""
         )
     ref_code = "\n".join(ref_code_lines)
+
+    badge_2d_code = ""
+    if is_2d:
+        badge_2d_code = f"""
+        GeometryPart badgeTarget = domain;
+        if (subtracted) {{
+            GeometryPart subPart = partMgr.getPart("Subtract_" + "{d_name}");
+            if (subPart != null) badgeTarget = subPart;
+        }}
+        PrepareFor2dOperation prep2d = (PrepareFor2dOperation) sim.get(MeshOperationManager.class).createPrepareFor2dOperation(Arrays.asList(badgeTarget));
+        prep2d.setPresentationName("Badge_For_2D_" + "{d_name}");
+        prep2d.execute();"""
 
     return f"""package star.macro;
 
@@ -119,9 +133,10 @@ public class {class_name} extends StarMacro {{
                 subtracted = true;
             }}
         }}
+{badge_2d_code}
 
         sim.println("{JSON_START_MARKER}");
-        sim.println("{{\\"domain_name\\": \\"{d_name}\\", \\"subtracted\\": " + subtracted + ", \\"refinement_box_count\\": {len(refinement_boxes or [])}}}");
+        sim.println("{{\\"domain_name\\": \\"{d_name}\\", \\"dimension\\": \\"{dimension}\\", \\"subtracted\\": " + subtracted + ", \\"refinement_box_count\\": {len(refinement_boxes or [])}}}");
         sim.println("{JSON_END_MARKER}");
     }}
 }}
@@ -137,20 +152,36 @@ def build_configure_mesh_macro(
     total_prism_thickness_m: float = 0.005,
     auto_surface_repair: bool = True,
     execute_now: bool = False,
+    dimension: Literal["3d", "2d"] = "3d",
     class_name: str = "ConfigureMeshPipelineMacro",
 ) -> str:
-    """Configure an Automated Mesh Operation with Surface Remesher + Polyhedral/Trimmed + Prism Layers."""
-    vol_mesher_id = (
-        "star.dualmesher.DualAutoMesher"
-        if mesher == "polyhedral"
-        else "star.trimmer.TrimmerAutoMesher"
-    )
-    mesher_ids = ['"star.resurfacer.ResurfacerAutoMesher"']
-    if auto_surface_repair:
-        mesher_ids.append('"star.resurfacer.AutomaticSurfaceRepairAutoMesher"')
-    mesher_ids.append(f'"{vol_mesher_id}"')
-    if prism_layers > 0:
-        mesher_ids.append('"star.prismmesher.PrismAutoMesher"')
+    """Configure an Automated Mesh Operation (3D or 2D) with Polyhedral/Trimmed + Prism Layers."""
+    is_2d = dimension == "2d"
+    if is_2d:
+        vol_mesher_id = (
+            "star.dualmesher.DualAutoMesher2d"
+            if mesher == "polyhedral"
+            else "star.trimmer.TrimmerAutoMesher2d"
+        )
+        mesher_ids = [f'"{vol_mesher_id}"']
+        if prism_layers > 0:
+            mesher_ids.append('"star.prismmesher.PrismAutoMesher"')
+        op_type = "AutoMeshOperation2d"
+        create_call = "createAutoMeshOperation2d"
+    else:
+        vol_mesher_id = (
+            "star.dualmesher.DualAutoMesher"
+            if mesher == "polyhedral"
+            else "star.trimmer.TrimmerAutoMesher"
+        )
+        mesher_ids = ['"star.resurfacer.ResurfacerAutoMesher"']
+        if auto_surface_repair:
+            mesher_ids.append('"star.resurfacer.AutomaticSurfaceRepairAutoMesher"')
+        mesher_ids.append(f'"{vol_mesher_id}"')
+        if prism_layers > 0:
+            mesher_ids.append('"star.prismmesher.PrismAutoMesher"')
+        op_type = "AutoMeshOperation"
+        create_call = "createAutoMeshOperation"
 
     mesher_array = ", ".join(mesher_ids)
     parts_array = ", ".join(f'"{_esc(p)}"' for p in part_names)
@@ -178,11 +209,11 @@ public class {class_name} extends StarMacro {{
             parts.addAll(partMgr.getParts());
         }}
 
-        AutoMeshOperation op = sim.get(MeshOperationManager.class).createAutoMeshOperation(
+        {op_type} op = sim.get(MeshOperationManager.class).{create_call}(
             new StringVector(new String[] {{{mesher_array}}}),
             parts
         );
-        op.setPresentationName("Automated_Mesh_{mesher}");
+        op.setPresentationName("Automated_Mesh_{dimension}_{mesher}");
 
         Units units_m = sim.getUnitsManager().getPreferredUnits(Dimensions.Builder().length(1).build());
         op.getDefaultValues().get(BaseSize.class).setValueAndUnits({base_size_m}, units_m);
@@ -200,7 +231,7 @@ public class {class_name} extends StarMacro {{
         }}
 
         sim.println("{JSON_START_MARKER}");
-        sim.println("{{\\"operation_name\\": \\"" + op.getPresentationName() + "\\", \\"mesher\\": \\"{mesher}\\", \\"base_size_m\\": {base_size_m}, \\"prism_layers\\": {prism_layers}, \\"first_layer_thickness_m\\": {first_layer_thickness_m}, \\"executed\\": {exec_flag}}}");
+        sim.println("{{\\"operation_name\\": \\"" + op.getPresentationName() + "\\", \\"dimension\\": \\"{dimension}\\", \\"mesher\\": \\"{mesher}\\", \\"base_size_m\\": {base_size_m}, \\"prism_layers\\": {prism_layers}, \\"first_layer_thickness_m\\": {first_layer_thickness_m}, \\"executed\\": {exec_flag}}}");
         sim.println("{JSON_END_MARKER}");
     }}
 }}
@@ -213,10 +244,12 @@ def build_configure_physics_macro(
     flow_model: Literal["segregated", "coupled"] = "segregated",
     density_model: Literal["constant", "ideal_gas"] = "constant",
     turbulence_model: Literal["k_omega_sst", "realizable_k_epsilon", "spalart_allmaras", "laminar"] = "k_omega_sst",
+    dimension: Literal["3d", "2d"] = "3d",
     class_name: str = "ConfigurePhysicsContinuumMacro",
 ) -> str:
-    """Create and configure a RANS/Laminar PhysicsContinuum with curated v2506 models."""
+    """Create and configure a RANS/Laminar PhysicsContinuum (3D or 2D) with curated v2506 models."""
     cname = _esc(continuum_name)
+    dim_cls = "ThreeDimensionalModel.class" if dimension == "3d" else "TwoDimensionalModel.class"
     time_cls = "SteadyModel.class" if time_model == "steady" else "ImplicitUnsteadyModel.class"
     flow_cls = "SegregatedFlowModel.class" if flow_model == "segregated" else "CoupledFlowModel.class"
     dens_cls = "ConstantDensityModel.class" if density_model == "constant" else "IdealGasModel.class"
@@ -269,7 +302,7 @@ public class {class_name} extends StarMacro {{
         PhysicsContinuum pc = sim.getContinuumManager().createContinuum(PhysicsContinuum.class);
         pc.setPresentationName("{cname}");
 
-        pc.enable(ThreeDimensionalModel.class);
+        pc.enable({dim_cls});
         pc.enable({time_cls});
         pc.enable(SingleComponentGasModel.class);
         pc.enable({flow_cls});
@@ -277,7 +310,7 @@ public class {class_name} extends StarMacro {{
 {turb_code}
 
         sim.println("{JSON_START_MARKER}");
-        sim.println("{{\\"continuum_name\\": \\"{cname}\\", \\"time_model\\": \\"{time_model}\\", \\"flow_model\\": \\"{flow_model}\\", \\"density_model\\": \\"{density_model}\\", \\"turbulence_model\\": \\"{turbulence_model}\\"}}");
+        sim.println("{{\\"continuum_name\\": \\"{cname}\\", \\"dimension\\": \\"{dimension}\\", \\"time_model\\": \\"{time_model}\\", \\"flow_model\\": \\"{flow_model}\\", \\"density_model\\": \\"{density_model}\\", \\"turbulence_model\\": \\"{turbulence_model}\\"}}");
         sim.println("{JSON_END_MARKER}");
     }}
 }}
@@ -615,6 +648,7 @@ public class {class_name} extends StarMacro {{
     public void execute() {{
         Simulation sim = getActiveSimulation();
         Scene scene = sim.getSceneManager().createScene("{sname}");
+        scene.setPresentationName("{sname}");
         scene.initializeAndWait();
 {disp_code}
         scene.resetCamera();
@@ -623,6 +657,64 @@ public class {class_name} extends StarMacro {{
         sim.println("{JSON_START_MARKER}");
         sim.println("{{\\"scene_name\\": \\"{sname}\\", \\"scene_type\\": \\"{scene_type}\\", \\"camera_preset\\": \\"{camera_preset}\\", \\"exported_images\\": [\\"{png_str}\\"]}}");
         sim.println("{JSON_END_MARKER}");
+    }}
+}}
+"""
+
+
+def build_run_and_extract_macro(
+    steps: int = 200,
+    report_names: list[str] | None = None,
+    save_sim: bool = True,
+    class_name: str = "RunAndExtractMacro",
+) -> str:
+    """Run solver for `steps` iterations and return a compact JSON summary of cells, iterations, and reports."""
+    filter_names = report_names or []
+    filter_java = ", ".join(f'"{_esc(n)}"' for n in filter_names)
+    save_line = "        sim.saveState(sim.getSessionPath());" if save_sim else ""
+    return f"""package star.macro;
+
+import java.util.*;
+import star.common.*;
+import star.base.report.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        if ({steps} > 0) {{
+            sim.getSimulationIterator().step({steps});
+        }}
+        int curIter = sim.getSimulationIterator().getCurrentIteration();
+
+        long totalCells = 0;
+        try {{
+            FvRepresentation fvRep = (FvRepresentation) sim.getRepresentationManager().getObject("Volume Mesh");
+            totalCells = fvRep.getCellCount();
+        }} catch (Exception ignored) {{}}
+
+        Set<String> wanted = new HashSet<>(Arrays.asList({filter_java}));
+        StringBuilder reportsJson = new StringBuilder("{{");
+        int count = 0;
+        for (Report rep : sim.getReportManager().getObjects()) {{
+            String rname = rep.getPresentationName();
+            if (!wanted.isEmpty() && !wanted.contains(rname)) continue;
+            try {{
+                double val = rep.getReportMonitorValue();
+                if (count++ > 0) reportsJson.append(", ");
+                reportsJson.append("\\"").append(esc(rname)).append("\\": ").append(val);
+            }} catch (Exception ignored) {{}}
+        }}
+        reportsJson.append("}}");
+{save_line}
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"current_iteration\\": " + curIter + ", \\"steps_executed\\": {steps}, \\"total_cells\\": " + totalCells + ", \\"reports\\": " + reportsJson.toString() + "}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+
+    private static String esc(String s) {{
+        if (s == null) return "";
+        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
     }}
 }}
 """

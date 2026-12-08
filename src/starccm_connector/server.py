@@ -22,6 +22,20 @@ from starccm_connector.session import SessionManager
 from starccm_connector.solver import SolverAndStudyService, analyze_solver_log
 from starccm_connector.userguide import UserGuideIndex
 
+STARCCM_MCP_INSTRUCTIONS = """Simcenter STAR-CCM+ 2506 (20.04.007) MCP Connector — Quick API & Efficiency Cheat Sheet:
+- Client connection: Always `-host <host>:<port>` (never `-host <host> -port <port>`).
+- 2D workflows: Pass `dimension="2d"` to `build_fluid_domain` (runs `PrepareFor2dOperation`), `configure_mesh_pipeline` (`AutoMeshOperation2d` + `DualAutoMesher2d`), and `configure_physics_continuum` (`TwoDimensionalModel`).
+- Solver choice: Prefer `flow_model="coupled"` (`CoupledFlowModel`) for steady laminar/external wakes (converges cleanly where Segregated Flow oscillates).
+- Composite solve: Use `run_and_extract` to step the solver and return compact JSON (`current_iteration`, `total_cells`, `reports`, `log_path`) in one turn.
+- v2506 Java API quirks (if `run_java_macro` is needed):
+  * `FvRepresentation.getCellCount()` takes NO arguments.
+  * `ModelManager.getModel(Class)` throws if absent — check `has(Class)` first.
+  * `sim.getSceneManager().createScene(name)` appends `" 1"` unless `scene.setPresentationName(name)` is called.
+  * 2D volumetric controls use `VolumeControlResurfacerSizeOption` on `AutoMeshOperation2d` + `DualAutoMesher2d`.
+  * `sim.getContinuumManager().getObjects()` (not `getContinua()`).
+  * `ThreeDimensionalModel` / `TwoDimensionalModel` live in `star.metrics.*`.
+"""
+
 
 def build_server(config: ConnectorConfig | None = None) -> MCPServer:
     """Create and configure the STAR-CCM+ MCP server instance."""
@@ -36,7 +50,7 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
     pipeline = PipelineService(cfg, runner)
     solver = SolverAndStudyService(cfg, runner, checkpoints)
 
-    mcp = MCPServer("starccm-connector")
+    mcp = MCPServer("starccm-connector", instructions=STARCCM_MCP_INSTRUCTIONS)
 
     # ------------------------------------------------------------------
     # Status, Documentation & Pre-flight Compilation
@@ -70,19 +84,26 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
     def search_starccm_api(
         query: str,
         kind: Literal["all", "class", "member"] = "all",
-        limit: int = 20,
+        limit: int = 12,
+        include_ui: bool = False,
     ) -> list[dict[str, Any]]:
-        """Search local STAR-CCM+ 2506 Javadoc for Java classes or methods to avoid API hallucination."""
-        return javadoc.search_api(query=query, kind=kind, limit=limit)
+        """Search local STAR-CCM+ 2506 Javadoc for Java classes or methods (filters *.ui.*/*.actions.* by default)."""
+        return javadoc.search_api(query=query, kind=kind, limit=limit, include_ui=include_ui)
 
     @mcp.tool()
     def get_starccm_class_doc(
         class_or_path: str,
         method_filter: str | None = None,
-        max_chars: int = 12000,
+        max_chars: int = 3500,
+        include_deprecated: bool = False,
     ) -> dict[str, Any]:
-        """Read class description and exact method signatures from local STAR-CCM+ 2506 Javadoc."""
-        return javadoc.get_doc(class_or_path=class_or_path, method_filter=method_filter, max_chars=max_chars)
+        """Read class description and exact method signatures from local STAR-CCM+ 2506 Javadoc (filters @Deprecated by default)."""
+        return javadoc.get_doc(
+            class_or_path=class_or_path,
+            method_filter=method_filter,
+            max_chars=max_chars,
+            include_deprecated=include_deprecated,
+        )
 
     @mcp.tool()
     def search_starccm_user_guide(query: str, limit: int = 12) -> list[dict[str, Any]]:
@@ -196,13 +217,14 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         max_corner: list[float],
         subtract_parts: list[str] | None = None,
         refinement_boxes: list[dict[str, Any]] | None = None,
+        dimension: Literal["3d", "2d"] = "3d",
         mode: Literal["live", "batch"] | None = None,
         sim_path: str | None = None,
         host: str | None = None,
         port: int | None = None,
         np: int | None = None,
     ) -> dict[str, Any]:
-        """Build a native fluid enclosure block, optional volumetric refinement boxes, and boolean subtract."""
+        """Build a native fluid enclosure block (3D or 2D badged), optional refinement boxes, and boolean subtract."""
         target = sessions.default_target(mode=mode, sim_path=sim_path, host=host, port=port, np=np)
         return pipeline.build_fluid_domain(
             target=target,
@@ -211,6 +233,7 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
             max_corner=(max_corner[0], max_corner[1], max_corner[2]),
             subtract_parts=subtract_parts,
             refinement_boxes=refinement_boxes,
+            dimension=dimension,
         )
 
     # ------------------------------------------------------------------
@@ -247,13 +270,14 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         total_prism_thickness_m: float = 0.005,
         auto_surface_repair: bool = True,
         execute_now: bool = False,
+        dimension: Literal["3d", "2d"] = "3d",
         mode: Literal["live", "batch"] | None = None,
         sim_path: str | None = None,
         host: str | None = None,
         port: int | None = None,
         np: int | None = None,
     ) -> dict[str, Any]:
-        """Configure Automated Mesh Operation (Surface Remesher + Polyhedral/Trimmed + Prism Layers) and optionally execute."""
+        """Configure Automated Mesh Operation (3D or 2D Polyhedral/Trimmed + Prism Layers) and optionally execute."""
         target = sessions.default_target(mode=mode, sim_path=sim_path, host=host, port=port, np=np)
         return pipeline.configure_mesh(
             target=target,
@@ -265,6 +289,7 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
             total_prism_thickness_m=total_prism_thickness_m,
             auto_surface_repair=auto_surface_repair,
             execute_now=execute_now,
+            dimension=dimension,
         )
 
     @mcp.tool()
@@ -318,13 +343,14 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         flow_model: Literal["segregated", "coupled"] = "segregated",
         density_model: Literal["constant", "ideal_gas"] = "constant",
         turbulence_model: Literal["k_omega_sst", "realizable_k_epsilon", "spalart_allmaras", "laminar"] = "k_omega_sst",
+        dimension: Literal["3d", "2d"] = "3d",
         mode: Literal["live", "batch"] | None = None,
         sim_path: str | None = None,
         host: str | None = None,
         port: int | None = None,
         np: int | None = None,
     ) -> dict[str, Any]:
-        """Create and configure a curated RANS/Laminar PhysicsContinuum."""
+        """Create and configure a curated RANS/Laminar PhysicsContinuum (3D or 2D)."""
         target = sessions.default_target(mode=mode, sim_path=sim_path, host=host, port=port, np=np)
         return pipeline.configure_physics(
             target=target,
@@ -333,6 +359,7 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
             flow_model=flow_model,
             density_model=density_model,
             turbulence_model=turbulence_model,
+            dimension=dimension,
         )
 
     @mcp.tool()
@@ -447,6 +474,26 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
             auto_tune_urfs=auto_tune_urfs,
             convergence_report=convergence_report,
             convergence_tol=convergence_tol,
+        )
+
+    @mcp.tool()
+    def run_and_extract(
+        steps: int = 200,
+        report_names: list[str] | None = None,
+        save_sim: bool = True,
+        mode: Literal["live", "batch"] | None = None,
+        sim_path: str | None = None,
+        host: str | None = None,
+        port: int | None = None,
+        np: int | None = None,
+    ) -> dict[str, Any]:
+        """Run solver for `steps` iterations and return a compact JSON summary of cells, iteration, and report values."""
+        target = sessions.default_target(mode=mode, sim_path=sim_path, host=host, port=port, np=np)
+        return solver.run_and_extract(
+            target=target,
+            steps=steps,
+            report_names=report_names,
+            save_sim=save_sim,
         )
 
     @mcp.tool()

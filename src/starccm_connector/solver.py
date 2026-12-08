@@ -14,6 +14,7 @@ from starccm_connector.config import ConnectorConfig
 from starccm_connector.models import SessionMode, SessionTarget
 from starccm_connector.pipeline_macros import (
     build_configure_mesh_macro,
+    build_run_and_extract_macro,
     build_run_solver_chunk_macro,
     build_tune_solver_macro,
 )
@@ -209,6 +210,35 @@ class SolverAndStudyService:
             "duration_seconds": res.duration_seconds,
             "applied": res.payload,
             "stderr": res.stderr if not res.success else "",
+        }
+
+    def run_and_extract(
+        self,
+        target: SessionTarget,
+        steps: int = 200,
+        report_names: list[str] | None = None,
+        save_sim: bool = True,
+    ) -> dict[str, Any]:
+        """Run solver for `steps` iterations and return a compact summary of cells, iteration, and reports."""
+        capped_steps = min(steps, self.config.budgets.max_iterations_per_run)
+        src = build_run_and_extract_macro(
+            steps=capped_steps,
+            report_names=report_names,
+            save_sim=save_sim,
+        )
+        macro_path = self._write_macro("RunAndExtractMacro.java", src)
+        res = self.runner.run_macro(macro_path=macro_path, target=target, mock_hint="solver_chunk")
+        diagnosis = analyze_solver_log(f"{res.stdout}\n{res.stderr}")
+        return {
+            "success": res.success,
+            "duration_seconds": res.duration_seconds,
+            "status": diagnosis["status"],
+            "current_iteration": res.payload.get("current_iteration"),
+            "steps_executed": res.payload.get("steps_executed", capped_steps),
+            "total_cells": res.payload.get("total_cells"),
+            "reports": res.payload.get("reports", {}),
+            "log_path": res.payload.get("log_path"),
+            "stderr": res.stderr[:1000] if not res.success else "",
         }
 
     def run_and_monitor(

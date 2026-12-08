@@ -19,6 +19,7 @@ from starccm_connector.pipeline_macros import (
     build_create_section_plane_macro,
     build_fluid_domain_macro,
     build_import_cad_macro,
+    build_run_and_extract_macro,
     build_run_solver_chunk_macro,
     build_set_boundary_condition_macro,
     build_tune_solver_macro,
@@ -40,15 +41,16 @@ def test_session_launcher_gui_headless_and_single_license_guard(tmp_path: Path) 
     assert "-np" in srv_cmd and "8" in srv_cmd
     assert "-new" in srv_cmd
 
-    # GUI attach command joins via -host/-port
+    # GUI attach command joins via -host <host>:<port>
     gui_cmd = sm.build_gui_attach_command("localhost", 47827)
-    assert "-host" in gui_cmd and "localhost" in gui_cmd
-    assert "-port" in gui_cmd and "47827" in gui_cmd
+    assert "-host" in gui_cmd and "localhost:47827" in gui_cmd
+    assert "-port" not in gui_cmd
 
     # Launch + single-license guard prevents second simultaneous session
     res1 = sm.launch(ui_mode="gui", np=8)
     assert res1["launched"] is True
-    assert res1["session"]["gui_command"] is not None
+    assert "server_command" not in res1["session"]
+    assert res1["session"]["port"] == 47827
     res2 = sm.launch(ui_mode="gui", np=4)
     assert res2["launched"] is False
     assert "already active" in res2["error"]
@@ -189,11 +191,15 @@ def test_real_v2506_pipeline_macros_compile_with_javac(tmp_path: Path) -> None:
             refinement_boxes=[{"name": "WakeBox", "min_corner": [-0.5, -0.3, -0.3], "max_corner": [3.0, 0.3, 0.3]}],
         ),
         build_configure_mesh_macro(["Fluid"], mesher="polyhedral"),
+        build_configure_mesh_macro(["Fluid"], mesher="polyhedral", dimension="2d", class_name="ConfigureMesh2DMacro"),
+        build_fluid_domain_macro("Cyl2D", (-1.0, -1.0, 0.0), (5.0, 1.0, 0.1), dimension="2d", class_name="BuildFluid2DMacro"),
         build_configure_physics_macro(turbulence_model="k_omega_sst"),
+        build_configure_physics_macro(flow_model="coupled", turbulence_model="laminar", dimension="2d", class_name="ConfigurePhysics2DMacro"),
         build_set_boundary_condition_macro("Fluid", "Inlet", "velocity_inlet", value=25.0),
         build_create_report_macro("Cd", "force_coefficient", "Fluid", ["Wing"]),
         build_tune_solver_macro(velocity_urf=0.6, pressure_urf=0.2, courant_number=5.0),
         build_run_solver_chunk_macro(steps=50, residuals_png_path=tmp_path / "res.png"),
+        build_run_and_extract_macro(steps=50, report_names=["Cd"]),
         build_create_section_plane_macro("MidPlane", (0.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
         build_configure_scene_macro("VelScene", "scalar", tmp_path / "vel.png"),
     ]
