@@ -18,6 +18,16 @@ Running log of mistakes, connector bugs, issues that still need fixing, and fixe
 
 ## Fixed Issues
 
+### 11. `build_fluid_domain` fails after `SubtractPartsOperation` looking up `Subtract_<domain_name>`
+- **Date:** 2026-12-07
+- **Root cause:** `SubtractPartsOperation` creates a `MeshOperationPart` named `Subtract` by default (not `Subtract_<domain_name>`), so `getPart("Subtract_Fluid_Domain")` throws `Named object "Subtract_Fluid_Domain" does not exist in manager`.
+- **Fix:** Guarded `partMgr.getPart(...)` in `build_fluid_domain_macro` (`pipeline_macros.py`) with `partMgr.has("Subtract_" + domain_name)` and fallback to `partMgr.has("Subtract")`.
+
+### 12. `configure_mesh_pipeline(dimension="2d", mesher="polyhedral")` segfaults STAR-CCM+ server
+- **Date:** 2026-12-07
+- **Root cause:** Generated `ConfigureMeshPipelineMacro.java` passed `"star.dualmesher.DualAutoMesher2d"` to `createAutoMeshOperation2d`, triggering a `SIGSEGV` in `AutoMesherRegistry::newAutoMesher`.
+- **Fix:** Updated 2D mesher class IDs in `build_configure_mesh_macro` (`pipeline_macros.py`) and `STARCCM_MCP_INSTRUCTIONS` (`server.py`) to `"star.twodmesher.DualAutoMesher2d"` and `"star.twodmesher.TrimmerAutoMesher2d"`.
+
 ### 4. Client/batch commands use `-host localhost -port 47827` instead of `-host localhost:47827`
 - **Date:** 2026-12-07
 - **Root cause:** `-port` is only valid for `-server`; STAR-CCM+ clients must connect via `-host <host>:<port>`.

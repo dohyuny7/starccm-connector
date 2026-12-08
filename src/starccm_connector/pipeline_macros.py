@@ -86,8 +86,11 @@ def build_fluid_domain_macro(
         badge_2d_code = f"""
         GeometryPart badgeTarget = domain;
         if (subtracted) {{
-            GeometryPart subPart = partMgr.getPart("Subtract_" + "{d_name}");
-            if (subPart != null) badgeTarget = subPart;
+            if (partMgr.has("Subtract_" + "{d_name}")) {{
+                badgeTarget = partMgr.getPart("Subtract_" + "{d_name}");
+            }} else if (partMgr.has("Subtract")) {{
+                badgeTarget = partMgr.getPart("Subtract");
+            }}
         }}
         PrepareFor2dOperation prep2d = (PrepareFor2dOperation) sim.get(MeshOperationManager.class).createPrepareFor2dOperation(Arrays.asList(badgeTarget));
         prep2d.setPresentationName("Badge_For_2D_" + "{d_name}");
@@ -159,9 +162,9 @@ def build_configure_mesh_macro(
     is_2d = dimension == "2d"
     if is_2d:
         vol_mesher_id = (
-            "star.dualmesher.DualAutoMesher2d"
+            "star.twodmesher.DualAutoMesher2d"
             if mesher == "polyhedral"
-            else "star.trimmer.TrimmerAutoMesher2d"
+            else "star.twodmesher.TrimmerAutoMesher2d"
         )
         mesher_ids = [f'"{vol_mesher_id}"']
         if prism_layers > 0:

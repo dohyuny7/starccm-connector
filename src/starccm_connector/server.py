@@ -24,7 +24,7 @@ from starccm_connector.userguide import UserGuideIndex
 
 STARCCM_MCP_INSTRUCTIONS = """Simcenter STAR-CCM+ 2506 (20.04.007) MCP Connector — Quick API & Efficiency Cheat Sheet:
 - Client connection: Always `-host <host>:<port>` (never `-host <host> -port <port>`).
-- 2D workflows: Pass `dimension="2d"` to `build_fluid_domain` (runs `PrepareFor2dOperation`), `configure_mesh_pipeline` (`AutoMeshOperation2d` + `DualAutoMesher2d`), and `configure_physics_continuum` (`TwoDimensionalModel`).
+- 2D workflows: Pass `dimension="2d"` to `build_fluid_domain` (runs `PrepareFor2dOperation`), `configure_mesh_pipeline` (`AutoMeshOperation2d` + `star.twodmesher.DualAutoMesher2d`), and `configure_physics_continuum` (`TwoDimensionalModel`).
 - Solver choice: Prefer `flow_model="coupled"` (`CoupledFlowModel`) for steady laminar/external wakes (converges cleanly where Segregated Flow oscillates).
 - Composite solve: Use `run_and_extract` to step the solver and return compact JSON (`current_iteration`, `total_cells`, `reports`, `log_path`) in one turn.
 - v2506 Java API quirks (if `run_java_macro` is needed):
