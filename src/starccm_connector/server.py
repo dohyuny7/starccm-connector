@@ -110,7 +110,9 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         sim_path: str | None = None,
         new_sim: bool = True,
         extra_flags: list[str] | None = None,
-        wait_ready_seconds: int = 30,
+        wait_ready_seconds: int = 45,
+        auto_select_free_port: bool = False,
+        attach_existing: bool = False,
     ) -> dict[str, Any]:
         """Launch a local STAR-CCM+ 2506 session with GUI (default) or headless server and specified CPU cores (-np)."""
         return sessions.launch(
@@ -121,6 +123,8 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
             new_sim=new_sim,
             extra_flags=extra_flags,
             wait_ready_seconds=wait_ready_seconds,
+            auto_select_free_port=auto_select_free_port,
+            attach_existing=attach_existing,
         )
 
     @mcp.tool()

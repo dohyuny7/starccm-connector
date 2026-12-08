@@ -7,6 +7,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 
 from starccm_connector.config import ConnectorConfig
@@ -22,6 +23,13 @@ def _is_port_open(host: str, port: int, timeout: float = 0.5) -> bool:
             return True
     except OSError:
         return False
+
+
+def _find_next_free_port(host: str, start_port: int, max_scan: int = 50) -> int | None:
+    for p in range(start_port + 1, start_port + 1 + max_scan):
+        if not _is_port_open(host, p, timeout=0.2):
+            return p
+    return None
 
 
 @dataclass
@@ -134,6 +142,8 @@ class SessionManager:
         new_sim: bool = True,
         extra_flags: list[str] | None = None,
         wait_ready_seconds: int = 45,
+        auto_select_free_port: bool = False,
+        attach_existing: bool = False,
     ) -> dict[str, Any]:
         """Launch a STAR-CCM+ 2506 server on -port and (when ui_mode='gui') attach the GUI client."""
         if self.active_session is not None:
@@ -149,6 +159,68 @@ class SessionManager:
         resolved_np = np or self.config.default_np
         resolved_port = port or self.config.default_port
         host = self.config.default_host
+
+        # Port-collision guard (real backend): prevent spawning a duplicate competing server
+        if self.config.backend != "mock" and _is_port_open(host, resolved_port):
+            self.logger.warning(
+                "Port %s:%s is already occupied by an existing server/process.",
+                host,
+                resolved_port,
+            )
+            if attach_existing:
+                gui_cmd = self.build_gui_attach_command(host, resolved_port) if ui_mode == "gui" else None
+                gui_proc: subprocess.Popen[str] | None = None
+                gui_log_path: Path | None = None
+                if ui_mode == "gui" and gui_cmd:
+                    logs_dir = self.config.sandbox_dir / "logs"
+                    logs_dir.mkdir(parents=True, exist_ok=True)
+                    ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+                    gui_log_path = logs_dir / f"starccm_gui_{ts}.log"
+                    gui_log_fh = gui_log_path.open("w", encoding="utf-8", buffering=1)
+                    gui_proc = subprocess.Popen(gui_cmd, stdout=gui_log_fh, stderr=subprocess.STDOUT, text=True)
+                self._active = ActiveSession(
+                    pid=None,
+                    gui_pid=gui_proc.pid if gui_proc else None,
+                    ui_mode=ui_mode,
+                    host=host,
+                    port=resolved_port,
+                    np=resolved_np,
+                    sim_path=sim_path,
+                    server_command=["<attached-existing-server>"],
+                    gui_command=gui_cmd,
+                    gui_log_path=str(gui_log_path) if gui_log_path else None,
+                    server_process=None,
+                    gui_process=gui_proc,
+                )
+                return {
+                    "launched": True,
+                    "attached_existing": True,
+                    "ready": True,
+                    "session": self._active.to_dict(),
+                }
+
+            if auto_select_free_port:
+                next_port = _find_next_free_port(host, resolved_port)
+                if next_port is None:
+                    return {
+                        "launched": False,
+                        "port_in_use": True,
+                        "error": f"Port {resolved_port} and the next 50 ports are all in use.",
+                    }
+                self.logger.info("Auto-selected free port %s (requested %s was busy).", next_port, resolved_port)
+                resolved_port = next_port
+            else:
+                return {
+                    "launched": False,
+                    "port_in_use": True,
+                    "error": (
+                        f"Port {host}:{resolved_port} is already in use (likely an orphaned STAR-CCM+ server). "
+                        "Refusing to spawn a duplicate server that would cause CPU/license contention. "
+                        "Close the existing STAR-CCM+ process, pass attach_existing=True to connect to it, "
+                        "or pass auto_select_free_port=True."
+                    ),
+                }
+
         server_cmd = self.build_server_command(
             np=resolved_np,
             port=resolved_port,

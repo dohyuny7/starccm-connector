@@ -63,6 +63,28 @@ def test_session_launcher_gui_headless_and_single_license_guard(tmp_path: Path) 
     assert sm.get_status()["active"] is False
 
 
+def test_session_port_collision_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_exe = tmp_path / "STAR-CCM+20.04.007" / "star" / "bin" / "starccm+.bat"
+    fake_exe.parent.mkdir(parents=True)
+    fake_exe.write_text("@echo off\n", encoding="utf-8")
+
+    cfg = ConnectorConfig(backend="real", install_root=tmp_path, sandbox_dir=tmp_path / "sb")
+    sm = SessionManager(cfg, MockStarRunner(cfg))
+
+    # Simulate an orphaned server occupying port 47827
+    monkeypatch.setattr("starccm_connector.session._is_port_open", lambda host, port, timeout=0.5: port == 47827)
+
+    blocked = sm.launch(ui_mode="headless", port=47827)
+    assert blocked["launched"] is False
+    assert blocked["port_in_use"] is True
+
+    # attach_existing=True connects cleanly without spawning a duplicate server
+    attached = sm.launch(ui_mode="headless", port=47827, attach_existing=True)
+    assert attached["launched"] is True
+    assert attached["attached_existing"] is True
+    sm.stop()
+
+
 def test_yplus_calculator_and_report_suggestions() -> None:
     res = calculate_yplus_prism_settings(velocity_m_s=30.0, char_length_m=1.0, target_yplus=1.0, prism_layers=12)
     assert res["reynolds_number"] > 1_000_000
