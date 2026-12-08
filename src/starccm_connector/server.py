@@ -11,6 +11,7 @@ from starccm_connector.compiler import MacroCompiler, extract_public_class_name
 from starccm_connector.config import ConnectorConfig
 from starccm_connector.diagnostics import DiagnosticsService
 from starccm_connector.javadoc import JavadocIndex
+from starccm_connector.mesh_log import diagnose_mesh_log as _diagnose_mesh_log
 from starccm_connector.models import RepairStrategy
 from starccm_connector.pipeline import (
     PipelineService,
@@ -27,6 +28,7 @@ STARCCM_MCP_INSTRUCTIONS = """Simcenter STAR-CCM+ 2506 (20.04.007) MCP Connector
 - 2D workflows: Pass `dimension="2d"` to `build_fluid_domain` (runs `PrepareFor2dOperation`), `configure_mesh_pipeline` (`AutoMeshOperation2d` + `star.twodmesher.DualAutoMesher2d`), and `configure_physics_continuum` (`TwoDimensionalModel`).
 - Solver choice: Prefer `flow_model="coupled"` (`CoupledFlowModel`) for steady laminar/external wakes (converges cleanly where Segregated Flow oscillates).
 - Composite solve: Use `run_and_extract` to step the solver and return compact JSON (`current_iteration`, `total_cells`, `reports`, `log_path`) in one turn.
+- Mesh failures: never read raw mesher logs. Use `diagnose_mesh_log` (also auto-attached as `mesh_diagnosis` in macro payloads) and apply `ranked_fixes` in order; Surface Wrapper is last resort.
 - v2506 Java API quirks (if `run_java_macro` is needed):
   * `FvRepresentation.getCellCount()` takes NO arguments.
   * `ModelManager.getModel(Class)` throws if absent — check `has(Class)` first.
@@ -79,6 +81,18 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
             lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
             result["files"][log_file.name] = "\n".join(lines[-tail_lines:])
         return result
+
+    @mcp.tool()
+    def diagnose_mesh_log(log_path: str | None = None, log_text: str | None = None) -> dict[str, Any]:
+        """Parse ANY STAR-CCM+ meshing log into compact JSON: failed parts/stages, defect counts+trends, defect
+        coordinate clusters (planar/volumetric), matched failure classes and ranked fixes (wrapper last)."""
+        if log_path:
+            from pathlib import Path
+
+            log_text = Path(log_path).read_text(encoding="utf-8", errors="replace")
+        if not log_text:
+            return {"error": "Provide log_path or log_text."}
+        return _diagnose_mesh_log(log_text)
 
     @mcp.tool()
     def search_starccm_api(

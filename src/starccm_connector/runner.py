@@ -193,6 +193,11 @@ class RealStarRunner(StarRunner):
                 filtered_stdout = summarize_solver_stdout(proc.stdout, log_path=str(log_file))
                 if isinstance(payload, dict) and "log_path" not in payload:
                     payload["log_path"] = str(log_file)
+                # Auto-diagnose meshing failures so the LLM never reads raw mesher output
+                if "Failed meshing part" in proc.stdout or "Executing Mesh Operation" in proc.stdout:
+                    from starccm_connector.mesh_log import diagnose_mesh_log
+
+                    payload["mesh_diagnosis"] = diagnose_mesh_log(proc.stdout)
 
                 return MacroExecutionResult(
                     success=proc.returncode == 0,
