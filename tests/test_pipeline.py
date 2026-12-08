@@ -82,7 +82,16 @@ def test_session_port_collision_guard(tmp_path: Path, monkeypatch: pytest.Monkey
     attached = sm.launch(ui_mode="headless", port=47827, attach_existing=True)
     assert attached["launched"] is True
     assert attached["attached_existing"] is True
-    sm.stop()
+
+    # Mock OS kill/verify calls so unit test doesn't touch real host processes
+    monkeypatch.setattr("starccm_connector.session._kill_pid_tree", lambda pid: None)
+    monkeypatch.setattr("starccm_connector.session._kill_image_names", lambda: ["starccm+.exe", "mpiexec.exe"])
+    monkeypatch.setattr("starccm_connector.session.list_running_starccm_processes", list)
+    stop_res = sm.stop(kill_all=True)
+    assert stop_res["stopped"] is True
+    assert stop_res["verified_clean"] is True
+    assert stop_res["remaining_processes"] == []
+    assert "starccm+.exe" in stop_res["killed_images"]
 
 
 def test_yplus_calculator_and_report_suggestions() -> None:

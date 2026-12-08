@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import subprocess
 import time
@@ -15,6 +16,70 @@ from starccm_connector.logging_utils import get_connector_logger
 from starccm_connector.macros import build_inspect_simulation_macro
 from starccm_connector.models import SessionMode, SessionTarget
 from starccm_connector.runner import StarRunner
+
+STARCCM_IMAGE_NAMES: tuple[str, ...] = (
+    "starccm+.exe",
+    "star-ccm+.exe",
+    "starccmw.exe",
+    "starview+.exe",
+    "mpiexec.exe",
+    "smpd.exe",
+)
+
+
+def _kill_pid_tree(pid: int) -> None:
+    """Terminate a process and its entire child tree (critical on Windows for .bat -> GUI/MPI trees)."""
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    else:
+        subprocess.run(["kill", "-9", str(pid)], capture_output=True, text=True, timeout=10, check=False)
+
+
+def _kill_image_names(image_names: tuple[str, ...] = STARCCM_IMAGE_NAMES) -> list[str]:
+    """Force-terminate all processes matching STAR-CCM+ executable image names on Windows."""
+    killed: list[str] = []
+    if os.name != "nt":
+        return killed
+    for img in image_names:
+        proc = subprocess.run(
+            ["taskkill", "/F", "/T", "/IM", img],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode == 0:
+            killed.append(img)
+    return killed
+
+
+def list_running_starccm_processes() -> list[dict[str, str]]:
+    """Query the OS process table for any running STAR-CCM+ or MPI helper processes."""
+    if os.name != "nt":
+        return []
+    found: list[dict[str, str]] = []
+    for img in STARCCM_IMAGE_NAMES:
+        proc = subprocess.run(
+            ["tasklist", "/FI", f"IMAGENAME eq {img}", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        for line in proc.stdout.splitlines():
+            line = line.strip()
+            if not line or line.startswith("INFO:"):
+                continue
+            parts = [p.strip('"') for p in line.split('","')]
+            if len(parts) >= 2 and parts[0].lower() == img.lower():
+                found.append({"image": parts[0], "pid": parts[1]})
+    return found
 
 
 def _is_port_open(host: str, port: int, timeout: float = 0.5) -> bool:
@@ -323,23 +388,55 @@ class SessionManager:
             "session": self._active.to_dict(),
         }
 
-    def stop(self) -> dict[str, Any]:
-        """Stop the tracked STAR-CCM+ GUI and server processes."""
-        if not self._active:
-            return {"stopped": False, "message": "No active STAR-CCM+ session tracked."}
+    def stop(self, kill_all: bool = True) -> dict[str, Any]:
+        """Stop tracked STAR-CCM+ process trees and (by default) sweep all orphaned STAR-CCM+ instances."""
+        session_info = self._active.to_dict() if self._active else None
+        killed_pids: list[int] = []
+        killed_images: list[str] = []
 
-        session_info = self._active.to_dict()
-        for proc in (self._active.gui_process, self._active.server_process):
-            if proc is not None and proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+        if self.config.backend == "mock":
+            self._active = None
+            return {
+                "stopped": True,
+                "kill_all": kill_all,
+                "killed_pids": killed_pids,
+                "killed_images": killed_images,
+                "remaining_processes": [],
+                "verified_clean": True,
+                "previous_session": session_info,
+            }
 
-        self.logger.info("Stopped STAR-CCM+ session (PID=%s, port=%s)", self._active.pid, self._active.port)
-        self._active = None
-        return {"stopped": True, "previous_session": session_info}
+        if self._active:
+            for pid in (self._active.gui_pid, self._active.pid):
+                if pid is not None:
+                    _kill_pid_tree(pid)
+                    killed_pids.append(pid)
+            self._active = None
+
+        if kill_all:
+            killed_images = _kill_image_names()
+
+        # Brief pause for OS process table to settle, then verify zero STAR-CCM+ processes remain
+        time.sleep(0.5)
+        remaining = list_running_starccm_processes()
+        verified_clean = len(remaining) == 0
+
+        self.logger.info(
+            "Stop STAR-CCM+ completed: kill_all=%s killed_pids=%s killed_images=%s remaining=%d",
+            kill_all,
+            killed_pids,
+            killed_images,
+            len(remaining),
+        )
+        return {
+            "stopped": verified_clean,
+            "kill_all": kill_all,
+            "killed_pids": killed_pids,
+            "killed_images": killed_images,
+            "remaining_processes": remaining,
+            "verified_clean": verified_clean,
+            "previous_session": session_info,
+        }
 
     def get_status(self) -> dict[str, Any]:
         if not self.active_session:

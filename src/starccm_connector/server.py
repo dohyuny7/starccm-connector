@@ -128,9 +128,9 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         )
 
     @mcp.tool()
-    def stop_starccm_session() -> dict[str, Any]:
-        """Terminate the currently tracked local STAR-CCM+ session."""
-        return sessions.stop()
+    def stop_starccm_session(kill_all: bool = True) -> dict[str, Any]:
+        """Terminate tracked STAR-CCM+ process trees and (by default) ALL STAR-CCM+/MPI instances, verifying zero remain."""
+        return sessions.stop(kill_all=kill_all)
 
     @mcp.tool()
     def get_session_status() -> dict[str, Any]:
