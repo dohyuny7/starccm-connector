@@ -1,0 +1,85 @@
+Generating mesh
+Executing parts-based mesh operations
+----------------------------------------
+Executing Mesh Operation Surface Mesh
+----------------------------------------
+Meshing Part 1 of 2 : 0_Fluid
+----------------------------------------
+Executing Surface Remesher for Part 0_Fluid
+ Checking mesh-CAD association...done.  Found 1 problems, all fixed.
+Executing Surface Remesher
+ Worst Tri quality is 0
+ initial number of faces: 110800
+ Phase 7: Post-processing
+         found 5000 intersections
+         found 10000 intersections
+         found 42019 intersections, involving 30842 edges, 20253 faces, in 1713 groups
+      11477 faces with quality below 0.2
+         9666 pierced faces remaining
+         6363 pierced faces remaining
+      51 faces with quality below 0.2
+Warning: 10102 intersecting edges remaining
+Warning: 6321 intersecting faces remaining
+ Worst Tri quality is 0
+ final number of faces: 1125574
+----------------------------------------
+Executing Automatic Surface Repair
+----------------------------------------
+   found 16065 pierced faces
+   found 25655 intersecting edges
+1168 close proximity(<0.01) faces
+         found 5000 intersections
+         found 10000 intersections
+!!!Sidedness had an error -- orientation may not be accurate
+   found 11544 pierced faces
+   found 20823 intersecting edges
+1696 close proximity(<0.01) faces
+----------------------------------------
+Done Meshing Part 1 of 2 : 0_Fluid. CPU Time: 357.75, Wall Time: 358.88, Memory: 16560.20 MB
+----------------------------------------
+Meshing Part 2 of 2 : Fins
+----------------------------------------
+Executing Surface Remesher for Part Fins
+Executing Surface Remesher
+ Worst Tri quality is 0.756
+Executing Automatic Surface Repair
+0 close proximity(<0.01) faces
+Done Meshing Part 2 of 2 : Fins. CPU Time: 0.73, Wall Time: 0.74, Memory: 16562.21 MB
+----------------------------------------
+Executing Mesh Operation Volume Mesh
+----------------------------------------
+Meshing Part 1 of 2 : 0_Fluid
+----------------------------------------
+Executing Trimmed Cell Mesher for Part 0_Fluid
+WARNING: Surface is self-intersecting within machine precision. located at: 
+  (-0.868395 -0.640069 0.105245)
+  (-0.895122 -0.640061 0.0982446)
+  (-0.887981 -0.640014 0.0921003)
+  (-0.858333 -0.640085 0.211904)
+  (-0.872879 -0.640051 0.083793)
+  (-0.861806 -0.640084 0.21634)
+  (-0.883236 -0.63963 0.0876953)
+  (-0.897436 -0.639964 0.101194)
+Rechecking intersections using exact precision:
+Intersecting faces located at: 
+  (-0.868395 -0.640069 0.105245)
+  (-0.895122 -0.640061 0.0982446)
+----------------------------------------
+Failed meshing part 1 of 2 : 0_Fluid
+Surface intersects self.
+----------------------------------------
+Meshing Part 2 of 2 : Fins
+----------------------------------------
+Executing Trimmed Cell Mesher for Part Fins
+Executing Prism Layer Subsurface
+   found 1127 invalid faces
+   found 0 invalid faces
+Executing Trimmer
+	Cells: 140248	Faces: 412392	Vertices: 144737
+Done Meshing Part 2 of 2 : Fins. CPU Time: 10.70, Wall Time: 11.24, Memory: 16480.28 MB
+----------------------------------------
+Failed meshing part 1 of 2 : 0_Fluid
+Surface intersects self.
+----------------------------------------
+Command: GenerateVolumeMesh
+   error: Server Error
