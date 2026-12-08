@@ -1,4 +1,4 @@
-"""Live STAR-CCM+ 2506 session lifecycle manager (GUI & headless server, single-license safe)."""
+"""Live STAR-CCM+ 2506 session lifecycle manager (server + optional GUI attach, file-logged)."""
 
 from __future__ import annotations
 
@@ -6,9 +6,11 @@ import socket
 import subprocess
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from starccm_connector.config import ConnectorConfig
+from starccm_connector.logging_utils import get_connector_logger
 from starccm_connector.macros import build_inspect_simulation_macro
 from starccm_connector.models import SessionMode, SessionTarget
 from starccm_connector.runner import StarRunner
@@ -25,39 +27,48 @@ def _is_port_open(host: str, port: int, timeout: float = 0.5) -> bool:
 @dataclass
 class ActiveSession:
     pid: int | None
+    gui_pid: int | None
     ui_mode: Literal["gui", "headless"]
     host: str
     port: int
     np: int
     sim_path: str | None
-    command: list[str]
-    process: subprocess.Popen[str] | None = None
+    server_command: list[str]
+    gui_command: list[str] | None = None
+    server_log_path: str | None = None
+    gui_log_path: str | None = None
+    server_process: subprocess.Popen[str] | None = None
+    gui_process: subprocess.Popen[str] | None = None
 
     def is_alive(self) -> bool:
-        if self.process is None:
-            # Mock session
-            return True
-        return self.process.poll() is None
+        if self.server_process is None:
+            return True  # Mock session
+        return self.server_process.poll() is None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "active": self.is_alive(),
             "pid": self.pid,
+            "gui_pid": self.gui_pid,
             "ui_mode": self.ui_mode,
             "host": self.host,
             "port": self.port,
             "np": self.np,
             "sim_path": self.sim_path,
-            "command": self.command,
+            "server_command": self.server_command,
+            "gui_command": self.gui_command,
+            "server_log_path": self.server_log_path,
+            "gui_log_path": self.gui_log_path,
         }
 
 
 class SessionManager:
-    """Manages launching, tracking, and stopping a single local STAR-CCM+ 2506 GUI or headless server."""
+    """Manages launching, tracking, and stopping a local STAR-CCM+ 2506 server + optional GUI client."""
 
     def __init__(self, config: ConnectorConfig, runner: StarRunner) -> None:
         self.config = config
         self.runner = runner
+        self.logger = get_connector_logger(config.sandbox_dir)
         self._active: ActiveSession | None = None
 
     @property
@@ -66,41 +77,53 @@ class SessionManager:
             self._active = None
         return self._active
 
-    def build_launch_command(
+    def _exe_str(self) -> str:
+        if self.config.backend == "mock":
+            return "mock-starccm+"
+        exe = self.config.starccm_executable
+        if not exe or not exe.exists():
+            raise FileNotFoundError(
+                "STAR-CCM+ executable not found. Set STARCCM_INSTALL_ROOT or use backend='mock'."
+            )
+        return str(exe)
+
+    def build_server_command(
         self,
-        ui_mode: Literal["gui", "headless"] = "gui",
         np: int | None = None,
         port: int | None = None,
         sim_path: str | None = None,
         new_sim: bool = True,
         extra_flags: list[str] | None = None,
     ) -> list[str]:
-        exe = self.config.starccm_executable
-        if self.config.backend == "mock":
-            exe_str = "mock-starccm+"
-        else:
-            if not exe or not exe.exists():
-                raise FileNotFoundError(
-                    "STAR-CCM+ executable not found. Set STARCCM_INSTALL_ROOT or use backend='mock'."
-                )
-            exe_str = str(exe)
-
+        """Build the STAR-CCM+ -server launch command so it explicitly listens on -port."""
         resolved_np = np or self.config.default_np
         resolved_port = port or self.config.default_port
         flags = [*self.config.extra_launch_flags, *(extra_flags or [])]
 
-        cmd = [exe_str]
-        if ui_mode == "headless":
-            cmd.append("-server")
-        cmd.extend(["-np", str(resolved_np), "-port", str(resolved_port)])
-        cmd.extend(flags)
-
+        cmd = [
+            self._exe_str(),
+            "-server",
+            "-np",
+            str(resolved_np),
+            "-port",
+            str(resolved_port),
+            *flags,
+        ]
         if sim_path:
             cmd.append(str(sim_path))
         elif new_sim:
             cmd.append("-new")
-
         return cmd
+
+    def build_gui_attach_command(self, host: str, port: int) -> list[str]:
+        """Build the STAR-CCM+ GUI client command that joins the running local server."""
+        return [
+            self._exe_str(),
+            "-host",
+            host,
+            "-port",
+            str(port),
+        ]
 
     def launch(
         self,
@@ -110,9 +133,9 @@ class SessionManager:
         sim_path: str | None = None,
         new_sim: bool = True,
         extra_flags: list[str] | None = None,
-        wait_ready_seconds: int = 30,
+        wait_ready_seconds: int = 45,
     ) -> dict[str, Any]:
-        """Launch a STAR-CCM+ 2506 GUI or headless server session (single-license guarded)."""
+        """Launch a STAR-CCM+ 2506 server on -port and (when ui_mode='gui') attach the GUI client."""
         if self.active_session is not None:
             return {
                 "launched": False,
@@ -125,79 +148,124 @@ class SessionManager:
 
         resolved_np = np or self.config.default_np
         resolved_port = port or self.config.default_port
-        cmd = self.build_launch_command(
-            ui_mode=ui_mode,
+        host = self.config.default_host
+        server_cmd = self.build_server_command(
             np=resolved_np,
             port=resolved_port,
             sim_path=sim_path,
             new_sim=new_sim,
             extra_flags=extra_flags,
         )
+        gui_cmd = self.build_gui_attach_command(host, resolved_port) if ui_mode == "gui" else None
 
         if self.config.backend == "mock":
             self._active = ActiveSession(
                 pid=99999,
+                gui_pid=99998 if ui_mode == "gui" else None,
                 ui_mode=ui_mode,
-                host=self.config.default_host,
+                host=host,
                 port=resolved_port,
                 np=resolved_np,
                 sim_path=sim_path,
-                command=cmd,
-                process=None,
+                server_command=server_cmd,
+                gui_command=gui_cmd,
             )
-            return {
-                "launched": True,
-                "ready": True,
-                "session": self._active.to_dict(),
-            }
+            self.logger.info("Mock session launched: ui_mode=%s np=%s port=%s", ui_mode, resolved_np, resolved_port)
+            return {"launched": True, "ready": True, "startup_seconds": 0.0, "session": self._active.to_dict()}
 
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+        logs_dir = self.config.sandbox_dir / "logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        server_log_path = logs_dir / f"starccm_server_{ts}.log"
+        gui_log_path = logs_dir / f"starccm_gui_{ts}.log" if ui_mode == "gui" else None
+
+        t0 = time.monotonic()
+        self.logger.info("Starting STAR-CCM+ server: %s (log=%s)", server_cmd, server_log_path)
+
+        # Redirect to file instead of subprocess.PIPE to prevent Windows 4KB pipe deadlocks
+        server_log_fh = server_log_path.open("w", encoding="utf-8", buffering=1)
+        server_proc = subprocess.Popen(
+            server_cmd,
+            stdout=server_log_fh,
+            stderr=subprocess.STDOUT,
             text=True,
         )
-        self._active = ActiveSession(
-            pid=proc.pid,
-            ui_mode=ui_mode,
-            host=self.config.default_host,
-            port=resolved_port,
-            np=resolved_np,
-            sim_path=sim_path,
-            command=cmd,
-            process=proc,
-        )
 
-        # Poll until server port opens or process exits
+        # Poll until server port opens or server process exits
         deadline = time.monotonic() + wait_ready_seconds
         ready = False
         while time.monotonic() < deadline:
-            if proc.poll() is not None:
+            if server_proc.poll() is not None:
                 break
-            if _is_port_open(self.config.default_host, resolved_port):
+            if _is_port_open(host, resolved_port):
                 ready = True
                 break
             time.sleep(0.5)
 
+        elapsed_server = round(time.monotonic() - t0, 2)
+        self.logger.info(
+            "Server poll finished in %.2fs (ready=%s, exit_code=%s)",
+            elapsed_server,
+            ready,
+            server_proc.poll(),
+        )
+
+        gui_proc: subprocess.Popen[str] | None = None
+        if ui_mode == "gui" and ready and gui_cmd and gui_log_path:
+            self.logger.info("Attaching STAR-CCM+ GUI client: %s (log=%s)", gui_cmd, gui_log_path)
+            gui_log_fh = gui_log_path.open("w", encoding="utf-8", buffering=1)
+            gui_proc = subprocess.Popen(
+                gui_cmd,
+                stdout=gui_log_fh,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+
+        self._active = ActiveSession(
+            pid=server_proc.pid,
+            gui_pid=gui_proc.pid if gui_proc else None,
+            ui_mode=ui_mode,
+            host=host,
+            port=resolved_port,
+            np=resolved_np,
+            sim_path=sim_path,
+            server_command=server_cmd,
+            gui_command=gui_cmd,
+            server_log_path=str(server_log_path),
+            gui_log_path=str(gui_log_path) if gui_log_path else None,
+            server_process=server_proc,
+            gui_process=gui_proc,
+        )
+
+        # Include tail of server log if startup failed or timed out
+        server_log_tail = ""
+        if not ready and server_log_path.exists():
+            lines = server_log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            server_log_tail = "\n".join(lines[-30:])
+
         return {
-            "launched": proc.poll() is None,
+            "launched": server_proc.poll() is None,
             "ready": ready,
+            "startup_seconds": elapsed_server,
+            "server_log_tail": server_log_tail,
             "session": self._active.to_dict(),
         }
 
     def stop(self) -> dict[str, Any]:
-        """Stop the tracked STAR-CCM+ session."""
+        """Stop the tracked STAR-CCM+ GUI and server processes."""
         if not self._active:
             return {"stopped": False, "message": "No active STAR-CCM+ session tracked."}
 
         session_info = self._active.to_dict()
-        if self._active.process is not None and self._active.process.poll() is None:
-            self._active.process.terminate()
-            try:
-                self._active.process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self._active.process.kill()
+        for proc in (self._active.gui_process, self._active.server_process):
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
 
+        self.logger.info("Stopped STAR-CCM+ session (PID=%s, port=%s)", self._active.pid, self._active.port)
         self._active = None
         return {"stopped": True, "previous_session": session_info}
 

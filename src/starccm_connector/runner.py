@@ -14,6 +14,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from starccm_connector.config import ConnectorConfig
+from starccm_connector.logging_utils import get_connector_logger
 from starccm_connector.models import MacroExecutionResult, SessionMode, SessionTarget
 
 JSON_START_MARKER = "__STARCCM_CONNECTOR_JSON_START__"
@@ -40,6 +41,7 @@ class StarRunner(ABC):
 
     def __init__(self, config: ConnectorConfig) -> None:
         self.config = config
+        self.logger = get_connector_logger(config.sandbox_dir)
         self._session_lock = threading.Lock()
 
     @abstractmethod
@@ -64,13 +66,15 @@ class RealStarRunner(StarRunner):
             )
 
         if target.mode == SessionMode.LIVE:
-            # Attach batch client to an already-running live STAR-CCM+ server/GUI session
+            # Attach batch client to an already-running live STAR-CCM+ server/GUI session.
+            # -noexit is required so the live server/GUI stays open after the macro finishes.
             return [
                 str(exe),
                 "-host",
                 target.host,
                 "-port",
                 str(target.port),
+                "-noexit",
                 "-batch",
                 str(macro_path),
             ]
@@ -103,6 +107,7 @@ class RealStarRunner(StarRunner):
         # Single-session lock guarantees sequential execution for 1-license setups
         with self._session_lock:
             start = time.monotonic()
+            self.logger.info("Running macro %s (mode=%s): %s", macro_path.name, target.mode.value, cmd)
             try:
                 proc = subprocess.run(
                     cmd,
@@ -112,6 +117,12 @@ class RealStarRunner(StarRunner):
                     check=False,
                 )
                 duration = round(time.monotonic() - start, 3)
+                self.logger.info(
+                    "Macro %s finished in %.3fs (exit_code=%s)",
+                    macro_path.name,
+                    duration,
+                    proc.returncode,
+                )
                 payload = extract_json_payload(proc.stdout)
                 exported = payload.get("exported_images", [])
                 return MacroExecutionResult(

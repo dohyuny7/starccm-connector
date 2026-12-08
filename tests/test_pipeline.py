@@ -34,20 +34,21 @@ def test_session_launcher_gui_headless_and_single_license_guard(tmp_path: Path) 
     runner = MockStarRunner(cfg)
     sm = SessionManager(cfg, runner)
 
-    # GUI command includes -np and -port and -new, no -server
-    gui_cmd = sm.build_launch_command(ui_mode="gui", np=8, port=47827, new_sim=True)
-    assert "-server" not in gui_cmd
-    assert "-np" in gui_cmd and "8" in gui_cmd
-    assert "-new" in gui_cmd
+    # Server command always uses -server -np <cores> -port <port>
+    srv_cmd = sm.build_server_command(np=8, port=47827, new_sim=True)
+    assert "-server" in srv_cmd
+    assert "-np" in srv_cmd and "8" in srv_cmd
+    assert "-new" in srv_cmd
 
-    # Headless command includes -server
-    hl_cmd = sm.build_launch_command(ui_mode="headless", np=12, port=47828, sim_path="case.sim")
-    assert "-server" in hl_cmd
-    assert "case.sim" in hl_cmd
+    # GUI attach command joins via -host/-port
+    gui_cmd = sm.build_gui_attach_command("localhost", 47827)
+    assert "-host" in gui_cmd and "localhost" in gui_cmd
+    assert "-port" in gui_cmd and "47827" in gui_cmd
 
     # Launch + single-license guard prevents second simultaneous session
     res1 = sm.launch(ui_mode="gui", np=8)
     assert res1["launched"] is True
+    assert res1["session"]["gui_command"] is not None
     res2 = sm.launch(ui_mode="gui", np=4)
     assert res2["launched"] is False
     assert "already active" in res2["error"]

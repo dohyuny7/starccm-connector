@@ -66,7 +66,7 @@ def test_real_runner_command_building(tmp_path: Path) -> None:
     macro = tmp_path / "Check.java"
 
     live_cmd = runner.build_command(macro, SessionTarget(mode=SessionMode.LIVE, host="127.0.0.1", port=47827))
-    assert live_cmd == [str(fake_exe), "-host", "127.0.0.1", "-port", "47827", "-batch", str(macro)]
+    assert live_cmd == [str(fake_exe), "-host", "127.0.0.1", "-port", "47827", "-noexit", "-batch", str(macro)]
 
     batch_cmd = runner.build_command(macro, SessionTarget(mode=SessionMode.BATCH, sim_path="case.sim", np=6))
     assert batch_cmd == [str(fake_exe), "-batch", str(macro), "-np", "6", "case.sim"]

@@ -51,7 +51,20 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
             "javac_available": compiler.available,
             "checkpoints_count": len(checkpoints.list_checkpoints()),
             "active_session": sessions.get_status(),
+            "logs_dir": str(cfg.sandbox_dir / "logs"),
         }
+
+    @mcp.tool()
+    def get_connector_logs(tail_lines: int = 80) -> dict[str, Any]:
+        """Read the tail of connector.log and the latest STAR-CCM+ server/GUI startup logs for debugging."""
+        logs_dir = cfg.sandbox_dir / "logs"
+        result: dict[str, Any] = {"logs_dir": str(logs_dir), "files": {}}
+        if not logs_dir.exists():
+            return result
+        for log_file in sorted(logs_dir.glob("*.log"), key=lambda p: p.stat().st_mtime, reverse=True)[:4]:
+            lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            result["files"][log_file.name] = "\n".join(lines[-tail_lines:])
+        return result
 
     @mcp.tool()
     def search_starccm_api(
