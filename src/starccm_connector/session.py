@@ -200,7 +200,7 @@ class SessionManager:
 
     def launch(
         self,
-        ui_mode: Literal["gui", "headless"] = "gui",
+        ui_mode: Literal["gui", "headless"] | None = None,
         np: int | None = None,
         port: int | None = None,
         sim_path: str | None = None,
@@ -211,6 +211,10 @@ class SessionManager:
         attach_existing: bool = False,
     ) -> dict[str, Any]:
         """Launch a STAR-CCM+ 2506 server on -port and (when ui_mode='gui') attach the GUI client."""
+        resolved_ui_mode: Literal["gui", "headless"] = (
+            ui_mode if ui_mode is not None else ("headless" if attach_existing else "gui")
+        )
+        ui_mode = resolved_ui_mode
         if self.active_session is not None:
             return {
                 "launched": False,

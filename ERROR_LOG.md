@@ -12,11 +12,27 @@ Running log of mistakes, connector bugs, issues that still need fixing, and fixe
 
 ## Open Issues (Needs Fixing)
 
-*(None currently open.)*
+_(None currently open.)_
 
 ---
 
 ## Fixed Issues
+
+### 13. `configure_scene` returns empty `exported_images` on Windows due to unescaped backslashes in JSON payload
+- **Date:** 2026-12-08
+- **Fix:** Normalized `export_png_path` with `.as_posix()` in `build_configure_scene_macro` (`pipeline_macros.py`) so both `printAndWait` and the JSON payload use forward slashes on Windows.
+
+### 14. `launch_starccm_session(attach_existing=True)` spawns a duplicate GUI window by default
+- **Date:** 2026-12-08
+- **Fix:** Changed `ui_mode` default in `SessionManager.launch` (`session.py`) and `launch_starccm_session` (`server.py`) to `None`, resolving to `"headless"` when `attach_existing=True` and `"gui"` otherwise.
+
+### 15. `mesh_rules.py` returns `"unknown"` for `"An error occurred while attempting to orient the surface"`
+- **Date:** 2026-12-08
+- **Fix:** Broadened `self_intersection` pattern to `r"self-intersect"` and added `r"attempting to orient the surface"` (plus `fix_subtract_coplanar`) to `sidedness_orientation` in `mesh_rules.py`.
+
+### 16. Missing standardized post-debug report skill in the connector
+- **Date:** 2026-12-08
+- **Fix:** Added workspace skill `.agents/skills/post-debug-report/SKILL.md` defining the 8-section post-debug report format.
 
 ### 11. `build_fluid_domain` fails after `SubtractPartsOperation` looking up `Subtract_<domain_name>`
 - **Date:** 2026-12-07

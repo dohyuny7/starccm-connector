@@ -139,7 +139,7 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
     # ------------------------------------------------------------------
     @mcp.tool()
     def launch_starccm_session(
-        ui_mode: Literal["gui", "headless"] = "gui",
+        ui_mode: Literal["gui", "headless"] | None = None,
         np: int | None = None,
         port: int | None = None,
         sim_path: str | None = None,
@@ -149,7 +149,7 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         auto_select_free_port: bool = False,
         attach_existing: bool = False,
     ) -> dict[str, Any]:
-        """Launch a local STAR-CCM+ 2506 session with GUI (default) or headless server and specified CPU cores (-np)."""
+        """Launch a local STAR-CCM+ 2506 session with GUI (default) or headless server (default when attach_existing=True)."""
         return sessions.launch(
             ui_mode=ui_mode,
             np=np,

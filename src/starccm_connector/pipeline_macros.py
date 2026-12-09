@@ -622,7 +622,7 @@ def build_configure_scene_macro(
     """Create or update a Geometry/Mesh/Scalar/Vector scene, orient camera, and export PNG."""
     sname = _esc(scene_name)
     ff = _esc(field_function)
-    png_str = _esc(str(export_png_path.resolve()))
+    png_str = _esc(export_png_path.resolve().as_posix())
 
     if scene_type == "scalar":
         disp_code = f"""        ScalarDisplayer disp = scene.getDisplayerManager().createScalarDisplayer("Scalar");

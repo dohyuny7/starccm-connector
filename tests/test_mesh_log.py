@@ -59,3 +59,26 @@ def test_rule_fixes_exist_in_catalog() -> None:
     for rule in MESH_RULES:
         for fix in rule["fixes"]:
             assert fix in FIX_CATALOG, f"{rule['id']} references unknown fix {fix}"
+
+
+def test_orient_surface_error_classified() -> None:
+    log = (
+        "Meshing Part 1 of 1 : 0_Fluid\n"
+        "Executing Trimmed Cell Mesher for Part 0_Fluid\n"
+        "An error occurred while attempting to orient the surface. "
+        "This is usually due to self-intersections in the surface.\n"
+        "Failed meshing part 1 of 1 : 0_Fluid\n"
+    )
+    d = diagnose_mesh_log(log)
+    classes = [m["class"] for m in d["diagnosis"]]
+    assert "self_intersection" in classes
+    assert "sidedness_orientation" in classes
+
+
+def test_configure_scene_uses_posix_path_for_json(tmp_path: Path) -> None:
+    from starccm_connector.pipeline_macros import build_configure_scene_macro
+
+    png = tmp_path / "sub" / "scene.png"
+    src = build_configure_scene_macro("Mesh 1", "mesh", png)
+    assert png.resolve().as_posix() in src
+    assert "\\\\" not in src.split("exported_images")[1].splitlines()[0]

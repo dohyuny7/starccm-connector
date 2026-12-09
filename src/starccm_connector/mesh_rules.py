@@ -31,7 +31,7 @@ MESH_RULES: list[dict[str, object]] = [
     {
         "id": "self_intersection",
         "explanation": "Surface faces intersect each other; volume mesher cannot determine inside/outside.",
-        "patterns": [r"intersects self", r"self-intersecting", r"intersecting faces remaining"],
+        "patterns": [r"intersects self", r"self-intersect", r"intersecting faces remaining"],
         "counts": {"pierced_faces": (">", 0), "intersecting_faces": (">", 0)},
         "fixes": ["local_min_surface_size", "enable_proximity_refinement", "fix_subtract_coplanar",
                   "toggle_project_to_cad", "relax_auto_surface_repair", "targeted_surface_repair", "local_surface_wrapper"],
@@ -55,8 +55,10 @@ MESH_RULES: list[dict[str, object]] = [
     {
         "id": "sidedness_orientation",
         "explanation": "Inside/outside or face orientation could not be resolved (often from repair patching or leaks).",
-        "patterns": [r"sidedness", r"orientation may not be accurate", r"inconsistent(ly)? oriented"],
-        "fixes": ["relax_auto_surface_repair", "fix_wrapper_seed_point", "targeted_surface_repair", "local_surface_wrapper"],
+        "patterns": [r"sidedness", r"orientation may not be accurate", r"inconsistent(ly)? oriented",
+                     r"attempting to orient the surface"],
+        "fixes": ["fix_subtract_coplanar", "relax_auto_surface_repair", "fix_wrapper_seed_point",
+                  "targeted_surface_repair", "local_surface_wrapper"],
     },
     {
         "id": "poor_surface_quality",

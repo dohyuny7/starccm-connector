@@ -23,7 +23,7 @@ _COUNT_RE = re.compile(
 _WORST_RE = re.compile(r"Worst Tri quality is ([\d.eE+-]+)")
 _CELLS_RE = re.compile(r"Cells:\s*(\d+)\s+Faces:\s*(\d+)")
 _COORD_RE = re.compile(r"^\s*\(\s*(-?[\d.eE+-]+)\s+(-?[\d.eE+-]+)\s+(-?[\d.eE+-]+)\s*\)\s*$")
-_WARN_RE = re.compile(r"^\s*(WARNING:.*|Warning:.*|!!!.*|\s*error:.*)$", re.IGNORECASE)
+_WARN_RE = re.compile(r"^\s*(WARNING:.*|Warning:.*|!!!.*|error:.*|An error occurred.*)$", re.IGNORECASE)
 _SPAM_RE = re.compile(r"^\s*(found \d+ intersections|current local number of faces)", re.IGNORECASE)
 
 
@@ -125,7 +125,7 @@ def parse_mesh_log(text: str) -> dict[str, Any]:
             coords.append((float(m.group(1)), float(m.group(2)), float(m.group(3))))
             continue
         if _WARN_RE.match(line):
-            if s.lower().startswith("error:"):
+            if s.lower().startswith(("error:", "an error occurred")):
                 errors.append(s)
             else:
                 warnings[re.sub(r"\d[\d,]*", "N", s)] += 1
