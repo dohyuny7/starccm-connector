@@ -18,6 +18,14 @@ _(None currently open.)_
 
 ## Fixed Issues
 
+### 17. Missing curated mesh-debugging inspection tools & configurable macro timeout
+- **Date:** 2026-12-08
+- **Fix:** Added `inspect_mesh_pipeline` (Geometry/Mesh Operations + Custom Controls + empty-binding audit for controls/boundaries/reports) and `find_surfaces_in_bbox` (maps defect bboxes to overlapping `PartSurface`s + their Custom Mesh Controls) in `pipeline_macros.py`, `pipeline.py`, and `server.py` (compiled against real v2506 `javac`); documented `timeout_seconds` on `run_java_macro` in `STARCCM_MCP_INSTRUCTIONS` and `AGENTS.md`.
+
+### 18. Under-delegation to `flash` subagents & fragmented inspection macros during debugging
+- **Date:** 2026-12-08
+- **Fix:** Updated `AGENTS.md` and `STARCCM_MCP_INSTRUCTIONS` to enforce curated inspection tools first, batching read-only Java inspections into a single macro when no curated tool exists, and proactive `flash` subagent delegation for 3+ doc/API lookups and iterative mesh-repair phases.
+
 ### 13. `configure_scene` returns empty `exported_images` on Windows due to unescaped backslashes in JSON payload
 - **Date:** 2026-12-08
 - **Fix:** Normalized `export_png_path` with `.as_posix()` in `build_configure_scene_macro` (`pipeline_macros.py`) so both `printAndWait` and the JSON payload use forward slashes on Windows.

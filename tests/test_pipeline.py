@@ -17,8 +17,10 @@ from starccm_connector.pipeline_macros import (
     build_configure_scene_macro,
     build_create_report_macro,
     build_create_section_plane_macro,
+    build_find_surfaces_in_bbox_macro,
     build_fluid_domain_macro,
     build_import_cad_macro,
+    build_inspect_mesh_pipeline_macro,
     build_run_and_extract_macro,
     build_run_solver_chunk_macro,
     build_set_boundary_condition_macro,
@@ -170,6 +172,8 @@ async def test_mcp_server_registers_full_pipeline_tools(tmp_path: Path) -> None:
         "run_mesh_refinement_study",
         "create_section_plane",
         "configure_scene",
+        "inspect_mesh_pipeline",
+        "find_surfaces_in_bbox",
     ]:
         assert required in names
 
@@ -202,6 +206,8 @@ def test_real_v2506_pipeline_macros_compile_with_javac(tmp_path: Path) -> None:
         build_run_and_extract_macro(steps=50, report_names=["Cd"]),
         build_create_section_plane_macro("MidPlane", (0.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
         build_configure_scene_macro("VelScene", "scalar", tmp_path / "vel.png"),
+        build_inspect_mesh_pipeline_macro(),
+        build_find_surfaces_in_bbox_macro((-1.0, -0.7, 0.0, -0.8, -0.6, 0.3), part_name="0_Fluid", padding=0.01),
     ]
     for src in macros:
         res = compiler.compile_source(src)

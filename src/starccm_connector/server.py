@@ -28,7 +28,8 @@ STARCCM_MCP_INSTRUCTIONS = """Simcenter STAR-CCM+ 2506 (20.04.007) MCP Connector
 - 2D workflows: Pass `dimension="2d"` to `build_fluid_domain` (runs `PrepareFor2dOperation`), `configure_mesh_pipeline` (`AutoMeshOperation2d` + `star.twodmesher.DualAutoMesher2d`), and `configure_physics_continuum` (`TwoDimensionalModel`).
 - Solver choice: Prefer `flow_model="coupled"` (`CoupledFlowModel`) for steady laminar/external wakes (converges cleanly where Segregated Flow oscillates).
 - Composite solve: Use `run_and_extract` to step the solver and return compact JSON (`current_iteration`, `total_cells`, `reports`, `log_path`) in one turn.
-- Mesh failures: never read raw mesher logs. Use `diagnose_mesh_log` (also auto-attached as `mesh_diagnosis` in macro payloads) and apply `ranked_fixes` in order; Surface Wrapper is last resort.
+- Mesh failures: never read raw mesher logs. Use `diagnose_mesh_log` (also auto-attached as `mesh_diagnosis` in macro payloads), `inspect_mesh_pipeline` (ops + custom controls + empty-binding audit), and `find_surfaces_in_bbox` (map defect bboxes to PartSurfaces + controls). Apply `ranked_fixes` in order; Surface Wrapper is last resort.
+- Custom macros: batch read-only inspections into a single `run_java_macro` when no curated tool exists, and pass `timeout_seconds=300`–`600` for heavy full-car meshing runs.
 - v2506 Java API quirks (if `run_java_macro` is needed):
   * `FvRepresentation.getCellCount()` takes NO arguments.
   * `ModelManager.getModel(Class)` throws if absent — check `has(Class)` first.
@@ -585,6 +586,38 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
             scene_type=scene_type,
             field_function=field_function,
             camera_preset=camera_preset,
+        )
+
+    @mcp.tool()
+    def inspect_mesh_pipeline(
+        mode: Literal["live", "batch"] | None = None,
+        sim_path: str | None = None,
+        host: str | None = None,
+        port: int | None = None,
+        np: int | None = None,
+    ) -> dict[str, Any]:
+        """Read-only dump of Geometry/Mesh Operations, Custom Mesh Controls, and empty-binding audit (controls, boundaries, reports)."""
+        target = sessions.default_target(mode=mode, sim_path=sim_path, host=host, port=port, np=np)
+        return pipeline.inspect_mesh_pipeline(target=target)
+
+    @mcp.tool()
+    def find_surfaces_in_bbox(
+        bbox: list[float],
+        part_name: str | None = None,
+        padding: float = 0.0,
+        mode: Literal["live", "batch"] | None = None,
+        sim_path: str | None = None,
+        host: str | None = None,
+        port: int | None = None,
+        np: int | None = None,
+    ) -> dict[str, Any]:
+        """Map a defect bbox [xmin, ymin, zmin, xmax, ymax, zmax] to overlapping PartSurfaces and their Custom Mesh Controls."""
+        target = sessions.default_target(mode=mode, sim_path=sim_path, host=host, port=port, np=np)
+        return pipeline.find_surfaces_in_bbox(
+            target=target,
+            bbox=(bbox[0], bbox[1], bbox[2], bbox[3], bbox[4], bbox[5]),
+            part_name=part_name,
+            padding=padding,
         )
 
     @mcp.tool()

@@ -721,3 +721,206 @@ public class {class_name} extends StarMacro {{
     }}
 }}
 """
+
+
+def build_inspect_mesh_pipeline_macro(
+    class_name: str = "InspectMeshPipelineMacro",
+) -> str:
+    """Read-only dump of Geometry/Mesh Operations, Custom Mesh Controls, and empty-binding audit."""
+    return f"""package star.macro;
+
+import java.util.*;
+import star.common.*;
+import star.meshing.*;
+import star.base.report.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        StringBuilder ops = new StringBuilder("[");
+        StringBuilder ctrls = new StringBuilder("[");
+        StringBuilder emptyCtrls = new StringBuilder("[");
+        StringBuilder emptyBnds = new StringBuilder("[");
+        StringBuilder emptyReps = new StringBuilder("[");
+
+        int opIdx = 0, cmIdx = 0, ecIdx = 0, ebIdx = 0, erIdx = 0;
+        for (MeshOperation op : sim.get(MeshOperationManager.class).getObjects()) {{
+            if (opIdx++ > 0) ops.append(", ");
+            ops.append("{{\\"name\\": \\"").append(esc(op.getPresentationName()))
+               .append("\\", \\"type\\": \\"").append(esc(op.getClass().getSimpleName()))
+               .append("\\", \\"inputs\\": ").append(op.getInputGeometryObjects().getObjects().size())
+               .append(", \\"outputs\\": \\"").append(esc(op.getOutputPartNames()))
+               .append("\\", \\"dirty\\": ").append(op.isDirty())
+               .append(", \\"empty_input\\": ").append(op.hasEmptyInput()).append("}}");
+
+            if (op instanceof AutoMeshOperation) {{
+                AutoMeshOperation amo = (AutoMeshOperation) op;
+                if (cmIdx++ > 0) ctrls.append(", ");
+                ctrls.append("{{\\"operation\\": \\"").append(esc(amo.getPresentationName())).append("\\", \\"controls\\": [");
+                int cIdx = 0;
+                for (CustomMeshControl cc : amo.getCustomMeshControls().getObjects()) {{
+                    int nBound = cc.getGeometryObjects().getObjects().size();
+                    boolean isEmpty = (nBound == 0);
+                    if (cIdx++ > 0) ctrls.append(", ");
+                    ctrls.append("{{\\"name\\": \\"").append(esc(cc.getPresentationName()))
+                         .append("\\", \\"enabled\\": ").append(cc.getEnableControl())
+                         .append(", \\"bound_count\\": ").append(nBound)
+                         .append(", \\"empty\\": ").append(isEmpty).append("}}");
+                    if (isEmpty) {{
+                        if (ecIdx++ > 0) emptyCtrls.append(", ");
+                        emptyCtrls.append("\\"").append(esc(amo.getPresentationName() + "/" + cc.getPresentationName())).append("\\"");
+                    }}
+                }}
+                ctrls.append("]}}");
+            }}
+        }}
+        ops.append("]");
+        ctrls.append("]");
+
+        for (Region reg : sim.getRegionManager().getRegions()) {{
+            for (Boundary bnd : reg.getBoundaryManager().getBoundaries()) {{
+                if (bnd.getPartSurfaceGroup().getObjects().isEmpty()) {{
+                    if (ebIdx++ > 0) emptyBnds.append(", ");
+                    emptyBnds.append("\\"").append(esc(reg.getPresentationName() + "/" + bnd.getPresentationName())).append("\\"");
+                }}
+            }}
+        }}
+        for (Report rep : sim.getReportManager().getObjects()) {{
+            try {{
+                Object pg = rep.getClass().getMethod("getParts").invoke(rep);
+                Object objs = pg.getClass().getMethod("getObjects").invoke(pg);
+                if (objs instanceof Collection && ((Collection<?>) objs).isEmpty()) {{
+                    if (erIdx++ > 0) emptyReps.append(", ");
+                    emptyReps.append("\\"").append(esc(rep.getPresentationName())).append("\\"");
+                }}
+            }} catch (Exception ignored) {{}}
+        }}
+        emptyCtrls.append("]");
+        emptyBnds.append("]");
+        emptyReps.append("]");
+
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"operations\\": " + ops + ", \\"mesh_controls\\": " + ctrls
+            + ", \\"audit\\": {{\\"empty_controls\\": " + emptyCtrls
+            + ", \\"empty_boundaries\\": " + emptyBnds
+            + ", \\"empty_reports\\": " + emptyReps + "}}}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+
+    private static String esc(String s) {{
+        if (s == null) return "";
+        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
+    }}
+}}
+"""
+
+
+def build_find_surfaces_in_bbox_macro(
+    bbox: tuple[float, float, float, float, float, float],
+    part_name: str | None = None,
+    padding: float = 0.0,
+    class_name: str = "FindSurfacesInBboxMacro",
+) -> str:
+    """Find PartSurfaces whose Geometry bounding box overlaps [xmin, ymin, zmin, xmax, ymax, zmax] (+padding)."""
+    xmin, ymin, zmin, xmax, ymax, zmax = (
+        bbox[0] - padding,
+        bbox[1] - padding,
+        bbox[2] - padding,
+        bbox[3] + padding,
+        bbox[4] + padding,
+        bbox[5] + padding,
+    )
+    part_filter = _esc(part_name) if part_name else ""
+    return f"""package star.macro;
+
+import java.util.*;
+import star.common.*;
+import star.meshing.*;
+import star.base.report.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        double qXmin = {xmin}, qYmin = {ymin}, qZmin = {zmin};
+        double qXmax = {xmax}, qYmax = {ymax}, qZmax = {zmax};
+        String partFilter = "{part_filter}";
+
+        Map<PartSurface, List<String>> surfaceControls = new HashMap<>();
+        for (MeshOperation op : sim.get(MeshOperationManager.class).getObjects()) {{
+            if (op instanceof AutoMeshOperation) {{
+                AutoMeshOperation amo = (AutoMeshOperation) op;
+                for (CustomMeshControl cc : amo.getCustomMeshControls().getObjects()) {{
+                    String cname = amo.getPresentationName() + "/" + cc.getPresentationName();
+                    for (GeometryObject go : cc.getGeometryObjects().getObjects()) {{
+                        if (go instanceof PartSurface) {{
+                            surfaceControls.computeIfAbsent((PartSurface) go, k -> new ArrayList<>()).add(cname);
+                        }}
+                    }}
+                }}
+            }}
+        }}
+
+        Representation geomRep = sim.getRepresentationManager().getObject("Geometry");
+        FieldFunction pos = sim.getFieldFunctionManager().getFunction("Position");
+        FieldFunction posX = pos.getComponentFunction(0);
+        FieldFunction posY = pos.getComponentFunction(1);
+        FieldFunction posZ = pos.getComponentFunction(2);
+
+        MinReport minRep = sim.getReportManager().createReport(MinReport.class);
+        MaxReport maxRep = sim.getReportManager().createReport(MaxReport.class);
+        minRep.setRepresentation(geomRep);
+        maxRep.setRepresentation(geomRep);
+
+        StringBuilder matches = new StringBuilder("[");
+        int count = 0;
+        try {{
+            for (GeometryPart part : sim.get(SimulationPartManager.class).getParts()) {{
+                if (!partFilter.isEmpty() && !part.getPresentationName().equals(partFilter)) continue;
+                for (PartSurface ps : part.getPartSurfaces()) {{
+                    try {{
+                        minRep.getParts().setObjects(ps);
+                        maxRep.getParts().setObjects(ps);
+                        minRep.setFieldFunction(posX); double sXmin = minRep.getReportMonitorValue();
+                        maxRep.setFieldFunction(posX); double sXmax = maxRep.getReportMonitorValue();
+                        if (sXmax < qXmin || sXmin > qXmax) continue;
+                        minRep.setFieldFunction(posY); double sYmin = minRep.getReportMonitorValue();
+                        maxRep.setFieldFunction(posY); double sYmax = maxRep.getReportMonitorValue();
+                        if (sYmax < qYmin || sYmin > qYmax) continue;
+                        minRep.setFieldFunction(posZ); double sZmin = minRep.getReportMonitorValue();
+                        maxRep.setFieldFunction(posZ); double sZmax = maxRep.getReportMonitorValue();
+                        if (sZmax < qZmin || sZmin > qZmax) continue;
+
+                        if (count++ > 0) matches.append(", ");
+                        List<String> cList = surfaceControls.getOrDefault(ps, Collections.emptyList());
+                        StringBuilder cj = new StringBuilder("[");
+                        for (int i = 0; i < cList.size(); i++) {{
+                            if (i > 0) cj.append(", ");
+                            cj.append("\\"").append(esc(cList.get(i))).append("\\"");
+                        }}
+                        cj.append("]");
+                        matches.append("{{\\"part\\": \\"").append(esc(part.getPresentationName()))
+                               .append("\\", \\"surface\\": \\"").append(esc(ps.getPresentationName()))
+                               .append("\\", \\"bbox\\": [").append(sXmin).append(", ").append(sYmin).append(", ").append(sZmin)
+                               .append(", ").append(sXmax).append(", ").append(sYmax).append(", ").append(sZmax)
+                               .append("], \\"controls\\": ").append(cj).append("}}");
+                    }} catch (Exception ignored) {{}}
+                }}
+            }}
+        }} finally {{
+            sim.getReportManager().removeObjects(minRep, maxRep);
+        }}
+        matches.append("]");
+
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"matched_count\\": " + count + ", \\"matches\\": " + matches + "}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+
+    private static String esc(String s) {{
+        if (s == null) return "";
+        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
+    }}
+}}
+"""

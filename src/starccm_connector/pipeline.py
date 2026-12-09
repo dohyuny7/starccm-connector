@@ -13,8 +13,10 @@ from starccm_connector.pipeline_macros import (
     build_configure_scene_macro,
     build_create_report_macro,
     build_create_section_plane_macro,
+    build_find_surfaces_in_bbox_macro,
     build_fluid_domain_macro,
     build_import_cad_macro,
+    build_inspect_mesh_pipeline_macro,
     build_set_boundary_condition_macro,
 )
 from starccm_connector.runner import StarRunner
@@ -258,3 +260,17 @@ class PipelineService:
             camera_preset=camera_preset,
         )
         return self._run_template("ConfigureSceneMacro.java", src, target, "configure_scene")
+
+    def inspect_mesh_pipeline(self, target: SessionTarget) -> dict[str, Any]:
+        src = build_inspect_mesh_pipeline_macro()
+        return self._run_template("InspectMeshPipelineMacro.java", src, target, "inspect_mesh_pipeline")
+
+    def find_surfaces_in_bbox(
+        self,
+        target: SessionTarget,
+        bbox: tuple[float, float, float, float, float, float],
+        part_name: str | None = None,
+        padding: float = 0.0,
+    ) -> dict[str, Any]:
+        src = build_find_surfaces_in_bbox_macro(bbox=bbox, part_name=part_name, padding=padding)
+        return self._run_template("FindSurfacesInBboxMacro.java", src, target, "find_surfaces_in_bbox")
