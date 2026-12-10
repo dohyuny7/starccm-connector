@@ -18,6 +18,10 @@ _(None currently open.)_
 
 ## Fixed Issues
 
+### 19. `run_and_monitor_solver` fails to compile due to class/filename mismatch (`RunSolverChunkMacro` in `RunSolverChunk_1.java`)
+- **Date:** 2026-12-09
+- **Fix:** Passed `class_name=f"RunSolverChunk_{chunk_idx}"` to `build_run_solver_chunk_macro` in `solver.py` so the public Java class name matches `RunSolverChunk_{chunk_idx}.java`.
+
 ### 17. Missing curated mesh-debugging inspection tools & configurable macro timeout
 - **Date:** 2026-12-08
 - **Fix:** Added `inspect_mesh_pipeline` (Geometry/Mesh Operations + Custom Controls + empty-binding audit for controls/boundaries/reports) and `find_surfaces_in_bbox` (maps defect bboxes to overlapping `PartSurface`s + their Custom Mesh Controls) in `pipeline_macros.py`, `pipeline.py`, and `server.py` (compiled against real v2506 `javac`); documented `timeout_seconds` on `run_java_macro` in `STARCCM_MCP_INSTRUCTIONS` and `AGENTS.md`.

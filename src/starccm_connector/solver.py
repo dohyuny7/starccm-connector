@@ -274,8 +274,11 @@ class SolverAndStudyService:
                 cp_id = cp.checkpoint_id
 
             png_path = self.visuals_dir / f"residuals_chunk_{chunk_idx}.png"
-            src = build_run_solver_chunk_macro(steps=step_now, residuals_png_path=png_path, save_after=True)
-            macro_path = self._write_macro(f"RunSolverChunk_{chunk_idx}.java", src)
+            chunk_class = f"RunSolverChunk_{chunk_idx}"
+            src = build_run_solver_chunk_macro(
+                steps=step_now, residuals_png_path=png_path, save_after=True, class_name=chunk_class
+            )
+            macro_path = self._write_macro(f"{chunk_class}.java", src)
             res = self.runner.run_macro(macro_path=macro_path, target=target, mock_hint="solver_chunk")
 
             diagnosis = analyze_solver_log(f"{res.stdout}\n{res.stderr}")
