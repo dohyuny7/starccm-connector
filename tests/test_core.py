@@ -156,13 +156,12 @@ async def test_mcp_server_registers_all_milestone1_tools(tmp_path: Path) -> None
         "get_starccm_class_doc",
         "search_starccm_user_guide",
         "read_starccm_user_guide_page",
-        "compile_java_macro",
         "import_sim_to_sandbox",
         "create_sim_checkpoint",
         "list_sim_checkpoints",
         "restore_sim_checkpoint",
         "run_java_macro",
-        "inspect_surface_defects",
+        "get_macro_job_status",
         "inspect_mesh_quality",
         "auto_repair_surface_mesh",
     }
@@ -215,3 +214,60 @@ def test_synthetic_user_guide_search_and_read(tmp_path: Path) -> None:
     page = ug.read_page("GUID-1.html")
     assert page["found"] is True
     assert "Surface Wrapper" in page["content"]
+
+
+def test_restore_checkpoint_rejects_outside_sandbox(tmp_path: Path) -> None:
+    orig_sim = tmp_path / "original.sim"
+    orig_sim.write_bytes(b"ORIGINAL")
+    mgr = CheckpointManager(tmp_path / "sandbox")
+    _, cp = mgr.prepare_working_copy(orig_sim)
+
+    with pytest.raises(ValueError, match="outside sandbox_dir"):
+        mgr.restore_checkpoint(cp.checkpoint_id, orig_sim)
+
+
+@pytest.mark.asyncio
+async def test_async_macro_job_and_compact_result(tmp_path: Path) -> None:
+    import asyncio
+    import json
+
+    cfg = ConnectorConfig(backend="mock", sandbox_dir=tmp_path / "sandbox")
+    server = build_server(cfg)
+
+    sim_file = tmp_path / "sandbox" / "working" / "car.sim"
+    sim_file.parent.mkdir(parents=True, exist_ok=True)
+    sim_file.write_bytes(b"MOCK_SIM")
+
+    res = await server.call_tool(
+        "run_java_macro",
+        {
+            "java_source": "package star.macro; public class AsyncTestMacro extends StarMacro { public void execute() {} }",
+            "verify_compile": False,
+            "async_run": True,
+            "mode": "batch",
+            "sim_path": str(sim_file),
+        },
+    )
+    launch_data = json.loads(res.content[0].text)
+    assert launch_data["stage"] == "queued"
+    job_id = launch_data["job_id"]
+
+    status_data: dict = {}
+    for _ in range(30):
+        poll = await server.call_tool("get_macro_job_status", {"job_id": job_id})
+        status_data = json.loads(poll.content[0].text)
+        if status_data["status"] != "running":
+            break
+        await asyncio.sleep(0.05)
+
+    assert status_data["status"] == "done"
+    assert status_data["success"] is True
+    assert status_data["execution_result"]["payload"]["status"] == "ok"
+
+    from starccm_connector.server import _compact_exec_result
+
+    compacted = _compact_exec_result(
+        {"stdout": "Simcenter STAR-CCM+ 2506\nCopyright Siemens\nDONE", "stderr": "", "command": ["starccm+"]},
+        debug=False,
+    )
+    assert compacted == {"stdout": "DONE"}

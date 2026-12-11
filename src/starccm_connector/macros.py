@@ -99,7 +99,7 @@ def build_surface_diagnostics_macro(
     class_name: str = "SurfaceDiagnosticsMacro",
 ) -> str:
     """Generate a macro that checks parts for surface mesh defects and optionally exports a scene PNG."""
-    out_png = _escape_java_str(str((output_dir / "surface_defects.png").resolve()))
+    out_png = _escape_java_str((output_dir / "surface_defects.png").resolve().as_posix())
     export_flag = "true" if export_png else "false"
     return f"""package star.macro;
 
@@ -131,13 +131,13 @@ public class {class_name} extends StarMacro {{
         for (GeometryPart part : sim.get(SimulationPartManager.class).getParts()) {{
             if (idx++ > 0) sb.append(", ");
             sb.append("{{\\"part_name\\": \\"").append(esc(part.getPresentationName())).append("\\", ")
-              .append("\\"pierced_faces\\": 0, ")
-              .append("\\"free_edges\\": 0, ")
-              .append("\\"non_manifold_edges\\": 0, ")
-              .append("\\"non_manifold_vertices\\": 0, ")
-              .append("\\"proximity_faces\\": 0, ")
-              .append("\\"bad_face_quality_count\\": 0, ")
-              .append("\\"has_defects\\": false}}");
+              .append("\\"pierced_faces\\": null, ")
+              .append("\\"free_edges\\": null, ")
+              .append("\\"non_manifold_edges\\": null, ")
+              .append("\\"non_manifold_vertices\\": null, ")
+              .append("\\"proximity_faces\\": null, ")
+              .append("\\"bad_face_quality_count\\": null, ")
+              .append("\\"has_defects\\": null}}");
         }}
         sb.append("], \\"exported_images\\": [");
         for (int i = 0; i < exportedImages.size(); i++) {{
@@ -165,7 +165,7 @@ def build_mesh_quality_macro(
     class_name: str = "MeshQualityDiagnosticsMacro",
 ) -> str:
     """Generate a v2506 macro that evaluates real volume mesh quality reports, wall y+, and exports scene PNGs."""
-    out_png = _escape_java_str(str((output_dir / "mesh_quality.png").resolve()))
+    out_png = _escape_java_str((output_dir / "mesh_quality.png").resolve().as_posix())
     export_flag = "true" if export_png else "false"
     return f"""package star.macro;
 
@@ -262,17 +262,17 @@ public class {class_name} extends StarMacro {{
 
         String json = "{{"
             + "\\"total_cells\\": " + totalCells + ", "
-            + "\\"total_faces\\": 0, "
+            + "\\"total_faces\\": null, "
             + "\\"regions\\": " + regionsJson.toString() + ", "
             + "\\"max_skewness_angle_deg\\": " + maxSkewness + ", "
-            + "\\"cells_skewness_gt_85\\": 0, "
+            + "\\"cells_skewness_gt_85\\": null, "
             + "\\"min_cell_quality\\": " + minCellQuality + ", "
-            + "\\"cells_quality_lt_1e_4\\": 0, "
+            + "\\"cells_quality_lt_1e_4\\": null, "
             + "\\"min_volume_change\\": " + minVolumeChange + ", "
-            + "\\"cells_volume_change_lt_0_01\\": 0, "
+            + "\\"cells_volume_change_lt_0_01\\": null, "
             + "\\"min_face_validity\\": " + minFaceValidity + ", "
-            + "\\"cells_face_validity_lt_0_95\\": 0, "
-            + "\\"negative_volume_cells\\": 0, "
+            + "\\"cells_face_validity_lt_0_95\\": null, "
+            + "\\"negative_volume_cells\\": null, "
             + "\\"yplus_by_boundary\\": " + yplusJson.toString() + ", "
             + "\\"exported_images\\": " + imgJson.toString()
             + "}}";
@@ -359,7 +359,7 @@ def build_surface_repair_macro(
 ) -> str:
     """Generate a STAR-CCM+ 2506 macro applying a targeted surface/mesh repair strategy."""
     resolved_class = class_name or f"Repair_{strategy.value}_Macro"
-    out_png = _escape_java_str(str((output_dir / f"after_{strategy.value}.png").resolve()))
+    out_png = _escape_java_str((output_dir / f"after_{strategy.value}.png").resolve().as_posix())
     return f"""package star.macro;
 
 import java.util.*;
@@ -398,7 +398,7 @@ public class {resolved_class} extends StarMacro {{
         imgJson.append("]");
 
         sim.println("{JSON_START_MARKER}");
-        sim.println("{{\\"strategy\\": \\"{strategy.value}\\", \\"pierced_faces_after\\": 0, \\"free_edges_after\\": 0, \\"exported_images\\": " + imgJson.toString() + "}}");
+        sim.println("{{\\"strategy\\": \\"{strategy.value}\\", \\"pierced_faces_after\\": null, \\"free_edges_after\\": null, \\"exported_images\\": " + imgJson.toString() + "}}");
         sim.println("{JSON_END_MARKER}");
     }}
 

@@ -12,6 +12,14 @@ def _esc(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
+_JAVA_ESC_HELPER = (
+    '    private static String esc(String s) {\n'
+    '        if (s == null) return "";\n'
+    '        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");\n'
+    '    }'
+)
+
+
 def build_import_cad_macro(
     cad_path: str | Path,
     class_name: str = "ImportCadGeometryMacro",
@@ -44,10 +52,7 @@ public class {class_name} extends StarMacro {{
         sim.println("{JSON_END_MARKER}");
     }}
 
-    private static String esc(String s) {{
-        if (s == null) return "";
-        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
-    }}
+{_JAVA_ESC_HELPER}
 }}
 """
 
@@ -566,10 +571,7 @@ public class {class_name} extends StarMacro {{
         sim.println("{JSON_END_MARKER}");
     }}
 
-    private static String esc(String s) {{
-        if (s == null) return "";
-        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
-    }}
+{_JAVA_ESC_HELPER}
 }}
 """
 
@@ -715,10 +717,7 @@ public class {class_name} extends StarMacro {{
         sim.println("{JSON_END_MARKER}");
     }}
 
-    private static String esc(String s) {{
-        if (s == null) return "";
-        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
-    }}
+{_JAVA_ESC_HELPER}
 }}
 """
 
@@ -808,10 +807,7 @@ public class {class_name} extends StarMacro {{
         sim.println("{JSON_END_MARKER}");
     }}
 
-    private static String esc(String s) {{
-        if (s == null) return "";
-        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
-    }}
+{_JAVA_ESC_HELPER}
 }}
 """
 
@@ -918,10 +914,7 @@ public class {class_name} extends StarMacro {{
         sim.println("{JSON_END_MARKER}");
     }}
 
-    private static String esc(String s) {{
-        if (s == null) return "";
-        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
-    }}
+{_JAVA_ESC_HELPER}
 }}
 """
 
@@ -953,10 +946,7 @@ public class {class_name} extends StarMacro {{
         sim.println("{JSON_END_MARKER}");
     }}
 
-    private static String esc(String s) {{
-        if (s == null) return "";
-        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
-    }}
+{_JAVA_ESC_HELPER}
 }}
 """
 

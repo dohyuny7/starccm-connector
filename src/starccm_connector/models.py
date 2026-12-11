@@ -68,13 +68,13 @@ class SurfaceDefectSummary(BaseModel):
     """Geometry / surface mesh defect counts for debugging pierced faces & leaks."""
 
     part_name: str
-    pierced_faces: int = 0
-    free_edges: int = 0
-    non_manifold_edges: int = 0
-    non_manifold_vertices: int = 0
-    proximity_faces: int = 0
-    bad_face_quality_count: int = 0
-    has_defects: bool = False
+    pierced_faces: int | None = None
+    free_edges: int | None = None
+    non_manifold_edges: int | None = None
+    non_manifold_vertices: int | None = None
+    proximity_faces: int | None = None
+    bad_face_quality_count: int | None = None
+    has_defects: bool | None = None
     defect_bounding_box: dict[str, list[float]] | None = None
 
 
@@ -97,17 +97,17 @@ class MeshQualityReport(BaseModel):
     """Comprehensive volume mesh quality & y+ diagnostic report."""
 
     total_cells: int
-    total_faces: int = 0
+    total_faces: int | None = None
     regions: list[str] = Field(default_factory=list)
     max_skewness_angle_deg: float
-    cells_skewness_gt_85: int = 0
+    cells_skewness_gt_85: int | None = None
     min_cell_quality: float
-    cells_quality_lt_1e_4: int = 0
+    cells_quality_lt_1e_4: int | None = None
     min_volume_change: float
-    cells_volume_change_lt_0_01: int = 0
+    cells_volume_change_lt_0_01: int | None = None
     min_face_validity: float
-    cells_face_validity_lt_0_95: int = 0
-    negative_volume_cells: int = 0
+    cells_face_validity_lt_0_95: int | None = None
+    negative_volume_cells: int | None = None
     yplus_by_boundary: list[BoundaryYPlusStats] = Field(default_factory=list)
     issues: list[str] = Field(default_factory=list)
     recommendations: list[str] = Field(default_factory=list)

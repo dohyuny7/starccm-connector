@@ -96,6 +96,9 @@ class CheckpointManager:
             raise FileNotFoundError(f"Checkpoint snapshot missing on disk: {snap}")
 
         dest = Path(target_sim).resolve()
+        sandbox_root = self.sandbox_dir.resolve()
+        if not dest.is_relative_to(sandbox_root):
+            raise ValueError(f"Refusing to restore checkpoint outside sandbox_dir ({sandbox_root}): {dest}")
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(snap, dest)
         return match

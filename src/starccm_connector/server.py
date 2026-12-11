@@ -20,11 +20,10 @@ from starccm_connector.models import RepairStrategy
 from starccm_connector.pipeline import (
     PipelineService,
     calculate_yplus_prism_settings,
-    suggest_reports_for_domain,
 )
 from starccm_connector.runner import create_runner
 from starccm_connector.session import SessionManager
-from starccm_connector.solver import SolverAndStudyService, analyze_solver_log
+from starccm_connector.solver import SolverAndStudyService
 from starccm_connector.userguide import UserGuideIndex
 
 STARCCM_MCP_INSTRUCTIONS = """Simcenter STAR-CCM+ 2506 (20.04.007) MCP Connector — Quick API & Efficiency Cheat Sheet:
@@ -100,18 +99,6 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         }
 
     @mcp.tool()
-    def get_connector_logs(tail_lines: int = 80) -> dict[str, Any]:
-        """Read the tail of connector.log and the latest STAR-CCM+ server/GUI startup logs for debugging."""
-        logs_dir = cfg.sandbox_dir / "logs"
-        result: dict[str, Any] = {"logs_dir": str(logs_dir), "files": {}}
-        if not logs_dir.exists():
-            return result
-        for log_file in sorted(logs_dir.glob("*.log"), key=lambda p: p.stat().st_mtime, reverse=True)[:4]:
-            lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
-            result["files"][log_file.name] = "\n".join(lines[-tail_lines:])
-        return result
-
-    @mcp.tool()
     def diagnose_mesh_log(log_path: str | None = None, log_text: str | None = None) -> dict[str, Any]:
         """Parse ANY STAR-CCM+ meshing log into compact JSON: failed parts/stages, defect counts+trends, defect
         coordinate clusters (planar/volumetric), matched failure classes and ranked fixes (wrapper last)."""
@@ -157,11 +144,6 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
     def read_starccm_user_guide_page(page: str, max_chars: int = 12000) -> dict[str, Any]:
         """Read cleaned text, GUI instructions, and troubleshooting notes from a STAR-CCM+ User Guide HTML page."""
         return user_guide.read_page(page=page, max_chars=max_chars)
-
-    @mcp.tool()
-    def compile_java_macro(java_source: str, class_name: str | None = None) -> dict[str, Any]:
-        """Pre-flight compile a STAR-CCM+ Java macro against local v2506 JARs using bundled JDK 21 javac."""
-        return compiler.compile_source(java_source=java_source, class_name=class_name).model_dump()
 
     # ------------------------------------------------------------------
     # Session Lifecycle (GUI / Headless + CPU Cores)
@@ -336,19 +318,6 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         )
 
     @mcp.tool()
-    def inspect_surface_defects(
-        mode: Literal["live", "batch"] | None = None,
-        sim_path: str | None = None,
-        host: str | None = None,
-        port: int | None = None,
-        np: int | None = None,
-        export_png: bool = True,
-    ) -> dict[str, Any]:
-        """Inspect geometry/surface mesh for pierced faces, free edges, and non-manifold edges, exporting scene PNGs."""
-        target = sessions.default_target(mode=mode, sim_path=sim_path, host=host, port=port, np=np)
-        return diagnostics.inspect_surface_defects(target=target, export_png=export_png)
-
-    @mcp.tool()
     def inspect_mesh_quality(
         mode: Literal["live", "batch"] | None = None,
         sim_path: str | None = None,
@@ -436,11 +405,6 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         )
 
     @mcp.tool()
-    def suggest_reports(domain_type: Literal["external_aero", "internal_flow"]) -> list[dict[str, Any]]:
-        """Suggest domain-appropriate CFD reports and convergence monitors (user decides which to add)."""
-        return suggest_reports_for_domain(domain_type)
-
-    @mcp.tool()
     def create_report_and_monitor(
         report_name: str,
         report_type: Literal["force", "force_coefficient", "mass_flow", "area_average", "max", "min"],
@@ -489,11 +453,6 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
             pressure_urf=pressure_urf,
             courant_number=courant_number,
         )
-
-    @mcp.tool()
-    def analyze_solver_logs(log_text: str) -> dict[str, Any]:
-        """Diagnose STAR-CCM+ solver logs for NaN/FPE crashes, AMG divergence, reversed flow, and mesh errors."""
-        return analyze_solver_log(log_text)
 
     @mcp.tool()
     def run_and_monitor_solver(

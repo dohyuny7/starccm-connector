@@ -73,27 +73,33 @@ class DiagnosticsService:
         )
         parts_raw = result.payload.get("parts", [])
         parts = [SurfaceDefectSummary.model_validate(p) for p in parts_raw]
-        total_pierced = sum(p.pierced_faces for p in parts)
-        total_free = sum(p.free_edges for p in parts)
-        total_non_manifold = sum(p.non_manifold_edges for p in parts)
+        counts_known = all(p.pierced_faces is not None for p in parts)
+        total_pierced = sum(p.pierced_faces or 0 for p in parts) if counts_known else None
+        total_free = sum(p.free_edges or 0 for p in parts) if counts_known else None
+        total_non_manifold = sum(p.non_manifold_edges or 0 for p in parts) if counts_known else None
 
         recommendations: list[str] = []
-        if total_pierced > 0:
+        if not counts_known:
             recommendations.append(
-                f"Detected {total_pierced} pierced face(s). Try Automatic Surface Repair first; "
-                "if intersections persist on complex CAD, switch to Surface Wrapper with gap closure."
+                "Surface defect counts are not reported by the live macro; use diagnose_mesh_log on the meshing log for exact pierced/free/non-manifold counts."
             )
-        if total_free > 0:
-            recommendations.append(
-                f"Detected {total_free} free edge(s) indicating an open/leaky surface. "
-                "Close gaps or run Fill Holes / Surface Wrapper before volume meshing."
-            )
-        if total_non_manifold > 0:
-            recommendations.append(
-                f"Detected {total_non_manifold} non-manifold edge(s). Check duplicate/overlapping CAD faces."
-            )
-        if not recommendations:
-            recommendations.append("Surface topology is clean and watertight (0 pierced faces, 0 free edges).")
+        else:
+            if (total_pierced or 0) > 0:
+                recommendations.append(
+                    f"Detected {total_pierced} pierced face(s). Try Automatic Surface Repair first; "
+                    "if intersections persist on complex CAD, switch to Surface Wrapper with gap closure."
+                )
+            if (total_free or 0) > 0:
+                recommendations.append(
+                    f"Detected {total_free} free edge(s) indicating an open/leaky surface. "
+                    "Close gaps or run Fill Holes / Surface Wrapper before volume meshing."
+                )
+            if (total_non_manifold or 0) > 0:
+                recommendations.append(
+                    f"Detected {total_non_manifold} non-manifold edge(s). Check duplicate/overlapping CAD faces."
+                )
+            if not recommendations:
+                recommendations.append("Surface topology is clean and watertight (0 pierced faces, 0 free edges).")
 
         return {
             "success": result.success,
@@ -164,19 +170,23 @@ class DiagnosticsService:
                     "or y+ > 30 (wall-function)."
                 )
 
+        def _opt_int(key: str) -> int | None:
+            val = data.get(key)
+            return int(val) if val is not None else None
+
         return MeshQualityReport(
             total_cells=total_cells,
-            total_faces=int(data.get("total_faces", 0)),
+            total_faces=_opt_int("total_faces"),
             regions=list(data.get("regions", [])),
             max_skewness_angle_deg=max_skew,
-            cells_skewness_gt_85=int(data.get("cells_skewness_gt_85", 0)),
+            cells_skewness_gt_85=_opt_int("cells_skewness_gt_85"),
             min_cell_quality=min_qual,
-            cells_quality_lt_1e_4=int(data.get("cells_quality_lt_1e_4", 0)),
+            cells_quality_lt_1e_4=_opt_int("cells_quality_lt_1e_4"),
             min_volume_change=min_vol_chg,
-            cells_volume_change_lt_0_01=int(data.get("cells_volume_change_lt_0_01", 0)),
+            cells_volume_change_lt_0_01=_opt_int("cells_volume_change_lt_0_01"),
             min_face_validity=min_fv,
-            cells_face_validity_lt_0_95=int(data.get("cells_face_validity_lt_0_95", 0)),
-            negative_volume_cells=int(data.get("negative_volume_cells", 0)),
+            cells_face_validity_lt_0_95=_opt_int("cells_face_validity_lt_0_95"),
+            negative_volume_cells=_opt_int("negative_volume_cells"),
             yplus_by_boundary=yplus_list,
             issues=issues,
             recommendations=recs,
@@ -194,6 +204,13 @@ class DiagnosticsService:
         limit = min(max_attempts or self.config.budgets.max_repair_attempts, len(ladder))
 
         initial_diag = self.inspect_surface_defects(target, export_png=True)
+        if initial_diag["total_pierced_faces"] is None:
+            return {
+                "resolved": False,
+                "message": "Surface defect counts are unavailable from the live macro; use diagnose_mesh_log and targeted mesh controls instead.",
+                "attempts": [],
+                "initial_diagnostics": initial_diag,
+            }
         current_pierced = int(initial_diag["total_pierced_faces"])
         current_free = int(initial_diag["total_free_edges"])
 
@@ -226,8 +243,10 @@ class DiagnosticsService:
                 mock_hint=f"repair_{strategy.value}",
             )
 
-            pierced_after = int(run_res.payload.get("pierced_faces_after", current_pierced))
-            free_after = int(run_res.payload.get("free_edges_after", current_free))
+            raw_pierced_after = run_res.payload.get("pierced_faces_after")
+            raw_free_after = run_res.payload.get("free_edges_after")
+            pierced_after = int(raw_pierced_after) if raw_pierced_after is not None else current_pierced
+            free_after = int(raw_free_after) if raw_free_after is not None else current_free
 
             improved = run_res.success and (pierced_after < current_pierced or free_after < current_free)
             cp_after_id: str | None = None
