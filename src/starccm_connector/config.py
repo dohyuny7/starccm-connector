@@ -93,6 +93,14 @@ class ConnectorConfig(BaseSettings):
         default_factory=list,
         description="Additional STAR-CCM+ CLI flags (e.g. ['-power'] or ['-podkey', '...']).",
     )
+    hpc_url: str = Field(
+        default="https://bfr-vcn.tail1280df.ts.net",
+        description="BFR Relay HPC portal base URL (STARCCM_HPC_URL).",
+    )
+    hpc_passphrase: str | None = Field(
+        default=None,
+        description="BFR Relay passphrase (STARCCM_HPC_PASSPHRASE). Never hardcode in git.",
+    )
     budgets: ResourceBudgets = Field(default_factory=ResourceBudgets)
 
     @property

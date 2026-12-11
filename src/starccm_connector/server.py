@@ -10,6 +10,7 @@ from starccm_connector.checkpoint import CheckpointManager
 from starccm_connector.compiler import MacroCompiler, extract_public_class_name
 from starccm_connector.config import ConnectorConfig
 from starccm_connector.diagnostics import DiagnosticsService
+from starccm_connector.hpc import HpcRelayClient, PartitionName
 from starccm_connector.javadoc import JavadocIndex
 from starccm_connector.mesh_log import diagnose_mesh_log as _diagnose_mesh_log
 from starccm_connector.models import RepairStrategy
@@ -52,6 +53,7 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
     diagnostics = DiagnosticsService(cfg, runner, checkpoints, compiler)
     pipeline = PipelineService(cfg, runner)
     solver = SolverAndStudyService(cfg, runner, checkpoints)
+    hpc = HpcRelayClient(cfg)
 
     mcp = MCPServer("starccm-connector", instructions=STARCCM_MCP_INSTRUCTIONS)
 
@@ -646,6 +648,34 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         target = sessions.default_target(mode=mode, sim_path=sim_path, host=host, port=port, np=np)
         exec_res = runner.run_macro(macro_path=macro_file, target=target, timeout_seconds=timeout_seconds)
         return {"success": exec_res.success, "stage": "execute", "execution_result": exec_res.model_dump()}
+
+    # ------------------------------------------------------------------
+    # BFR Relay HPC Job Submission & Monitoring (no delete/cancel exposed)
+    # ------------------------------------------------------------------
+    @mcp.tool()
+    def hpc_list_jobs(limit: int = 15) -> dict[str, Any]:
+        """List recent HPC runs on BFR Relay (newest first) with PBS ID, cores, walltime, and output sizes."""
+        return hpc.list_jobs(limit=limit)
+
+    @mcp.tool()
+    def hpc_submit_job(
+        sim_path: str,
+        job_name: str | None = None,
+        partition: PartitionName = "green",
+        cores: int = 96,
+    ) -> dict[str, Any]:
+        """Upload a .sim file and submit an HPC job to BFR Relay (default: partition='green', cores=96)."""
+        return hpc.submit_job(sim_path=sim_path, job_name=job_name, partition=partition, cores=cores)
+
+    @mcp.tool()
+    def hpc_get_job_log(run_id: str, tail_lines: int = 80, full: bool = False) -> dict[str, Any]:
+        """Fetch the log tail for a BFR Relay HPC run (auto-attaches mesh/solver diagnosis if errors appear)."""
+        return hpc.get_job_log(run_id=run_id, tail_lines=tail_lines, full=full)
+
+    @mcp.tool()
+    def hpc_get_results(run_id: str | None = None, limit: int = 10) -> dict[str, Any]:
+        """Fetch parsed aero report results (ClA, CdA, L/D, DF, Drag, CoP, Cell Count) from BFR Relay."""
+        return hpc.get_results(run_id=run_id, limit=limit)
 
     return mcp
 
