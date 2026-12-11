@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+import uuid
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -38,7 +41,29 @@ STARCCM_MCP_INSTRUCTIONS = """Simcenter STAR-CCM+ 2506 (20.04.007) MCP Connector
   * 2D volumetric controls use `VolumeControlResurfacerSizeOption` on `AutoMeshOperation2d` + `DualAutoMesher2d`.
   * `sim.getContinuumManager().getObjects()` (not `getContinua()`).
   * `ThreeDimensionalModel` / `TwoDimensionalModel` live in `star.metrics.*`.
+  * `GroupsManager.groupObjects(name, objs, true)` copies (doesn't move) and creates `<name> 2` if `name` exists — collect existing + new, `remove` old group, then recreate and verify `gm.getObjects()`.
+  * `GlobalParameterManager.getObject(name)` returns `NamedObject` (cast to `ScalarGlobalParameter`); `GeometryPart` has no `getBoundingBox()`; `MonitorIterationStoppingCriterion.getCriterionType()`.
+  * For >3-min local mesh/solve macros, pass `async_run=True` to `run_java_macro` and poll `get_macro_job_status(job_id)` to avoid the MCP client timeout.
 """
+
+
+def _compact_exec_result(data: dict[str, Any], debug: bool = False) -> dict[str, Any]:
+    if debug:
+        return data
+    out = dict(data)
+    out.pop("command", None)
+    if not out.get("stderr"):
+        out.pop("stderr", None)
+    if not out.get("exported_images"):
+        out.pop("exported_images", None)
+    stdout = out.get("stdout")
+    if isinstance(stdout, str):
+        lines = [
+            ln for ln in stdout.splitlines()
+            if not ln.startswith(("Simcenter STAR-CCM+", "Copyright ", "Connected to ", "Playing macro "))
+        ]
+        out["stdout"] = "\n".join(lines).strip()
+    return out
 
 
 def build_server(config: ConnectorConfig | None = None) -> MCPServer:
@@ -54,6 +79,7 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
     pipeline = PipelineService(cfg, runner)
     solver = SolverAndStudyService(cfg, runner, checkpoints)
     hpc = HpcRelayClient(cfg)
+    macro_jobs: dict[str, dict[str, Any]] = {}
 
     mcp = MCPServer("starccm-connector", instructions=STARCCM_MCP_INSTRUCTIONS)
 
@@ -623,6 +649,34 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         )
 
     @mcp.tool()
+    def set_parameter(
+        name: str,
+        definition: str,
+        save_after: bool = False,
+        mode: Literal["live", "batch"] | None = None,
+        sim_path: str | None = None,
+        host: str | None = None,
+        port: int | None = None,
+        np: int | None = None,
+    ) -> dict[str, Any]:
+        """Set a ScalarGlobalParameter definition (e.g. Base_Size='40 mm', dFRH='-5 mm')."""
+        target = sessions.default_target(mode=mode, sim_path=sim_path, host=host, port=port, np=np)
+        return pipeline.set_parameter(target=target, name=name, definition=definition, save_after=save_after)
+
+    @mcp.tool()
+    def clear_mesh_and_solution(
+        save_after: bool = True,
+        mode: Literal["live", "batch"] | None = None,
+        sim_path: str | None = None,
+        host: str | None = None,
+        port: int | None = None,
+        np: int | None = None,
+    ) -> dict[str, Any]:
+        """Clear generated meshes and solution fields (shrinks .sim for HPC upload) and optionally save."""
+        target = sessions.default_target(mode=mode, sim_path=sim_path, host=host, port=port, np=np)
+        return pipeline.clear_mesh_and_solution(target=target, save_after=save_after)
+
+    @mcp.tool()
     def run_java_macro(
         java_source: str,
         mode: Literal["live", "batch"] | None = None,
@@ -632,8 +686,10 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         np: int | None = None,
         verify_compile: bool = True,
         timeout_seconds: int | None = None,
+        async_run: bool = False,
+        debug: bool = False,
     ) -> dict[str, Any]:
-        """Compile-check (optional) and execute any custom STAR-CCM+ Java macro on a live GUI or headless batch session."""
+        """Compile-check (optional) and execute any custom STAR-CCM+ Java macro. Set async_run=True for >3-min runs."""
         class_name = extract_public_class_name(java_source, fallback="AgentCustomMacro")
         if verify_compile and compiler.available:
             comp = compiler.compile_source(java_source, class_name=class_name)
@@ -646,8 +702,41 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         macro_file.write_text(java_source, encoding="utf-8")
 
         target = sessions.default_target(mode=mode, sim_path=sim_path, host=host, port=port, np=np)
+        if async_run:
+            job_id = uuid.uuid4().hex[:10]
+            macro_jobs[job_id] = {"status": "running", "class_name": class_name, "started_at": time.time()}
+
+            def _worker() -> None:
+                res = runner.run_macro(macro_path=macro_file, target=target, timeout_seconds=timeout_seconds)
+                macro_jobs[job_id] = {
+                    "status": "done",
+                    "class_name": class_name,
+                    "success": res.success,
+                    "elapsed_seconds": round(time.time() - macro_jobs[job_id]["started_at"], 1),
+                    "execution_result": _compact_exec_result(res.model_dump(), debug=debug),
+                }
+
+            threading.Thread(target=_worker, daemon=True).start()
+            return {"success": True, "stage": "queued", "job_id": job_id, "class_name": class_name}
+
         exec_res = runner.run_macro(macro_path=macro_file, target=target, timeout_seconds=timeout_seconds)
-        return {"success": exec_res.success, "stage": "execute", "execution_result": exec_res.model_dump()}
+        return {
+            "success": exec_res.success,
+            "stage": "execute",
+            "execution_result": _compact_exec_result(exec_res.model_dump(), debug=debug),
+        }
+
+    @mcp.tool()
+    def get_macro_job_status(job_id: str) -> dict[str, Any]:
+        """Poll the status/result of an async run_java_macro(async_run=True) job."""
+        job = macro_jobs.get(job_id)
+        if not job:
+            return {"found": False, "job_id": job_id}
+        out = dict(job)
+        if out.get("status") == "running":
+            out["elapsed_seconds"] = round(time.time() - out["started_at"], 1)
+        out.pop("started_at", None)
+        return {"found": True, "job_id": job_id, **out}
 
     # ------------------------------------------------------------------
     # BFR Relay HPC Job Submission & Monitoring (no delete/cancel exposed)

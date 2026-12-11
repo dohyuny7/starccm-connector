@@ -18,6 +18,18 @@ _(None currently open.)_
 
 ## Fixed Issues
 
+### 20 & 21. `GroupsManager.groupObjects(...)` copies/duplicates `<name> 2` folders
+- **Date:** 2026-12-11
+- **Fix:** Added explicit `GroupsManager.groupObjects` collect+remove+recreate rule to `STARCCM_MCP_INSTRUCTIONS` in `server.py`.
+
+### 22. Missing curated HPC-prep tools (`set_parameter`, `clear_mesh_and_solution`)
+- **Date:** 2026-12-11
+- **Fix:** Added `set_parameter(name, definition, save_after)` and `clear_mesh_and_solution(save_after)` in `pipeline_macros.py`, `pipeline.py`, and `server.py` (compiled against real v2506 `javac`). Deferred lower-frequency diff/transform tools to avoid MCP tool-schema bloat.
+
+### 23. Long `run_java_macro` calls hit 3-min MCP timeout & verbose boilerplate / v2506 API friction
+- **Date:** 2026-12-11
+- **Fix:** Added `async_run=True` + `get_macro_job_status(job_id)` and `_compact_exec_result` (strips STAR-CCM+ banner and empty `stderr`/`exported_images`/`command` unless `debug=True`) to `run_java_macro` in `server.py`, plus v2506 API gotchas (`GlobalParameterManager`, `GeometryPart`, `MonitorIterationStoppingCriterion`) in `STARCCM_MCP_INSTRUCTIONS`.
+
 ### 19. `run_and_monitor_solver` fails to compile due to class/filename mismatch (`RunSolverChunkMacro` in `RunSolverChunk_1.java`)
 - **Date:** 2026-12-09
 - **Fix:** Passed `class_name=f"RunSolverChunk_{chunk_idx}"` to `build_run_solver_chunk_macro` in `solver.py` so the public Java class name matches `RunSolverChunk_{chunk_idx}.java`.

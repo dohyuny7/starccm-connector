@@ -8,6 +8,7 @@ from typing import Any, Literal
 from starccm_connector.config import ConnectorConfig
 from starccm_connector.models import SessionTarget
 from starccm_connector.pipeline_macros import (
+    build_clear_mesh_and_solution_macro,
     build_configure_mesh_macro,
     build_configure_physics_macro,
     build_configure_scene_macro,
@@ -18,6 +19,7 @@ from starccm_connector.pipeline_macros import (
     build_import_cad_macro,
     build_inspect_mesh_pipeline_macro,
     build_set_boundary_condition_macro,
+    build_set_parameter_macro,
 )
 from starccm_connector.runner import StarRunner
 
@@ -274,3 +276,17 @@ class PipelineService:
     ) -> dict[str, Any]:
         src = build_find_surfaces_in_bbox_macro(bbox=bbox, part_name=part_name, padding=padding)
         return self._run_template("FindSurfacesInBboxMacro.java", src, target, "find_surfaces_in_bbox")
+
+    def set_parameter(
+        self,
+        target: SessionTarget,
+        name: str,
+        definition: str,
+        save_after: bool = False,
+    ) -> dict[str, Any]:
+        src = build_set_parameter_macro(name=name, definition=definition, save_after=save_after)
+        return self._run_template("SetParameterMacro.java", src, target, "set_parameter")
+
+    def clear_mesh_and_solution(self, target: SessionTarget, save_after: bool = True) -> dict[str, Any]:
+        src = build_clear_mesh_and_solution_macro(save_after=save_after)
+        return self._run_template("ClearMeshAndSolutionMacro.java", src, target, "clear_mesh_and_solution")

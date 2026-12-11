@@ -12,6 +12,7 @@ from starccm_connector.config import ConnectorConfig
 from starccm_connector.models import SessionMode, SessionTarget
 from starccm_connector.pipeline import calculate_yplus_prism_settings, suggest_reports_for_domain
 from starccm_connector.pipeline_macros import (
+    build_clear_mesh_and_solution_macro,
     build_configure_mesh_macro,
     build_configure_physics_macro,
     build_configure_scene_macro,
@@ -24,6 +25,7 @@ from starccm_connector.pipeline_macros import (
     build_run_and_extract_macro,
     build_run_solver_chunk_macro,
     build_set_boundary_condition_macro,
+    build_set_parameter_macro,
     build_tune_solver_macro,
 )
 from starccm_connector.runner import MockStarRunner
@@ -174,6 +176,9 @@ async def test_mcp_server_registers_full_pipeline_tools(tmp_path: Path) -> None:
         "configure_scene",
         "inspect_mesh_pipeline",
         "find_surfaces_in_bbox",
+        "set_parameter",
+        "clear_mesh_and_solution",
+        "get_macro_job_status",
     ]:
         assert required in names
 
@@ -208,6 +213,8 @@ def test_real_v2506_pipeline_macros_compile_with_javac(tmp_path: Path) -> None:
         build_configure_scene_macro("VelScene", "scalar", tmp_path / "vel.png"),
         build_inspect_mesh_pipeline_macro(),
         build_find_surfaces_in_bbox_macro((-1.0, -0.7, 0.0, -0.8, -0.6, 0.3), part_name="0_Fluid", padding=0.01),
+        build_set_parameter_macro("Base_Size", "40 mm"),
+        build_clear_mesh_and_solution_macro(save_after=True),
     ]
     for src in macros:
         res = compiler.compile_source(src)

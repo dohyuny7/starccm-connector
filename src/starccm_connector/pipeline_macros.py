@@ -924,3 +924,71 @@ public class {class_name} extends StarMacro {{
     }}
 }}
 """
+
+
+def build_set_parameter_macro(
+    name: str,
+    definition: str,
+    save_after: bool = False,
+    class_name: str = "SetParameterMacro",
+) -> str:
+    """Update a ScalarGlobalParameter by definition string (e.g. '40 mm', '0.04', '15 deg')."""
+    pname = _esc(name)
+    pdef = _esc(definition)
+    save_line = "        sim.saveState(sim.getSessionPath());\n" if save_after else ""
+    return f"""package star.macro;
+
+import star.common.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        ScalarGlobalParameter p = (ScalarGlobalParameter) sim.get(GlobalParameterManager.class).getObject("{pname}");
+        String before = p.getQuantity().getDefinition();
+        p.getQuantity().setDefinition("{pdef}");
+        String after = p.getQuantity().getDefinition();
+{save_line}        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"parameter\\": \\"{pname}\\", \\"before\\": \\"" + esc(before) + "\\", \\"after\\": \\"" + esc(after) + "\\"}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+
+    private static String esc(String s) {{
+        if (s == null) return "";
+        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
+    }}
+}}
+"""
+
+
+def build_clear_mesh_and_solution_macro(
+    save_after: bool = True,
+    class_name: str = "ClearMeshAndSolutionMacro",
+) -> str:
+    """Clear solution history and generated meshes (shrinks .sim for HPC upload) and optionally save."""
+    save_line = "        sim.saveState(sim.getSessionPath());\n" if save_after else ""
+    return f"""package star.macro;
+
+import star.common.*;
+import star.meshing.*;
+
+public class {class_name} extends StarMacro {{
+    @Override
+    public void execute() {{
+        Simulation sim = getActiveSimulation();
+        boolean clearedSolution = false;
+        boolean clearedMesh = false;
+        try {{
+            sim.getSolution().clearSolution();
+            clearedSolution = true;
+        }} catch (Exception ignored) {{}}
+        try {{
+            sim.get(MeshPipelineController.class).clearGeneratedMeshes();
+            clearedMesh = true;
+        }} catch (Exception ignored) {{}}
+{save_line}        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"cleared_solution\\": " + clearedSolution + ", \\"cleared_mesh\\": " + clearedMesh + ", \\"saved\\": {str(save_after).lower()}}}");
+        sim.println("{JSON_END_MARKER}");
+    }}
+}}
+"""
