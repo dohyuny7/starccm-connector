@@ -10,7 +10,11 @@ from starccm_connector.checkpoint import CheckpointManager
 from starccm_connector.compiler import MacroCompiler
 from starccm_connector.config import ConnectorConfig
 from starccm_connector.models import SessionMode, SessionTarget
-from starccm_connector.pipeline import calculate_yplus_prism_settings, suggest_reports_for_domain
+from starccm_connector.pipeline import (
+    PipelineService,
+    calculate_yplus_prism_settings,
+    suggest_reports_for_domain,
+)
 from starccm_connector.pipeline_macros import (
     build_clear_mesh_and_solution_macro,
     build_configure_mesh_macro,
@@ -124,6 +128,26 @@ def test_solver_log_analyzer() -> None:
 
     clean = analyze_solver_log("Iter 100: Continuity 1.2e-4 X-mom 4.5e-5")
     assert clean["status"] == "healthy"
+
+
+def test_setup_tools_save_sim_only_in_batch_mode(tmp_path: Path) -> None:
+    cfg = ConnectorConfig(backend="mock", sandbox_dir=tmp_path / "sb")
+    runner = MockStarRunner(cfg)
+    pipeline = PipelineService(cfg, runner)
+    solver = SolverAndStudyService(cfg, runner, CheckpointManager(cfg.sandbox_dir))
+    macros = cfg.sandbox_dir / "macros"
+    batch = SessionTarget(mode=SessionMode.BATCH, sim_path=str(tmp_path / "case.sim"))
+    live = SessionTarget(mode=SessionMode.LIVE, host="localhost", port=47827)
+
+    pipeline.set_boundary_condition(batch, "Fluid", "Inlet", "velocity_inlet", 20.0)
+    assert "saveState" in (macros / "SetBoundaryConditionMacro.java").read_text()
+    solver.tune_solver(batch, courant_number=50.0)
+    assert "saveState" in (macros / "TuneSolverSettingsMacro.java").read_text()
+
+    pipeline.set_boundary_condition(live, "Fluid", "Inlet", "velocity_inlet", 20.0)
+    assert "saveState" not in (macros / "SetBoundaryConditionMacro.java").read_text()
+    pipeline.inspect_mesh_pipeline(batch)
+    assert "saveState" not in (macros / "InspectMeshPipelineMacro.java").read_text()
 
 
 def test_roache_gci_math_and_on_demand_study(tmp_path: Path) -> None:

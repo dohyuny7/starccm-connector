@@ -13,6 +13,7 @@ from starccm_connector.checkpoint import CheckpointManager
 from starccm_connector.config import ConnectorConfig
 from starccm_connector.models import SessionMode, SessionTarget
 from starccm_connector.pipeline_macros import (
+    add_batch_save,
     build_configure_mesh_macro,
     build_run_and_extract_macro,
     build_run_solver_chunk_macro,
@@ -203,6 +204,8 @@ class SolverAndStudyService:
             pressure_urf=pressure_urf,
             courant_number=courant_number,
         )
+        if target.mode == SessionMode.BATCH:
+            src = add_batch_save(src)
         macro_path = self._write_macro("TuneSolverSettingsMacro.java", src)
         res = self.runner.run_macro(macro_path=macro_path, target=target, mock_hint="tune_solver")
         return {

@@ -6,8 +6,9 @@ import math
 from typing import Any, Literal
 
 from starccm_connector.config import ConnectorConfig
-from starccm_connector.models import SessionTarget
+from starccm_connector.models import SessionMode, SessionTarget
 from starccm_connector.pipeline_macros import (
+    add_batch_save,
     build_clear_mesh_and_solution_macro,
     build_configure_mesh_macro,
     build_configure_physics_macro,
@@ -108,7 +109,11 @@ class PipelineService:
         self.macros_dir.mkdir(parents=True, exist_ok=True)
         self.visuals_dir.mkdir(parents=True, exist_ok=True)
 
-    def _run_template(self, filename: str, source: str, target: SessionTarget, mock_hint: str) -> dict[str, Any]:
+    def _run_template(
+        self, filename: str, source: str, target: SessionTarget, mock_hint: str, save_in_batch: bool = False
+    ) -> dict[str, Any]:
+        if save_in_batch and target.mode == SessionMode.BATCH:
+            source = add_batch_save(source)
         macro_path = self.macros_dir / filename
         macro_path.write_text(source, encoding="utf-8")
         res = self.runner.run_macro(macro_path=macro_path, target=target, mock_hint=mock_hint)
@@ -122,7 +127,7 @@ class PipelineService:
 
     def import_cad(self, cad_path: str, target: SessionTarget) -> dict[str, Any]:
         src = build_import_cad_macro(cad_path)
-        return self._run_template("ImportCadGeometryMacro.java", src, target, "import_cad")
+        return self._run_template("ImportCadGeometryMacro.java", src, target, "import_cad", save_in_batch=True)
 
     def build_fluid_domain(
         self,
@@ -142,7 +147,7 @@ class PipelineService:
             refinement_boxes=refinement_boxes,
             dimension=dimension,
         )
-        return self._run_template("BuildFluidDomainMacro.java", src, target, "build_fluid_domain")
+        return self._run_template("BuildFluidDomainMacro.java", src, target, "build_fluid_domain", save_in_batch=True)
 
     def configure_mesh(
         self,
@@ -168,7 +173,7 @@ class PipelineService:
             execute_now=execute_now,
             dimension=dimension,
         )
-        return self._run_template("ConfigureMeshPipelineMacro.java", src, target, "configure_mesh")
+        return self._run_template("ConfigureMeshPipelineMacro.java", src, target, "configure_mesh", save_in_batch=True)
 
     def configure_physics(
         self,
@@ -188,7 +193,7 @@ class PipelineService:
             turbulence_model=turbulence_model,
             dimension=dimension,
         )
-        return self._run_template("ConfigurePhysicsContinuumMacro.java", src, target, "configure_physics")
+        return self._run_template("ConfigurePhysicsContinuumMacro.java", src, target, "configure_physics", save_in_batch=True)
 
     def set_boundary_condition(
         self,
@@ -212,7 +217,7 @@ class PipelineService:
             bc_type=bc_type,
             value=value,
         )
-        return self._run_template("SetBoundaryConditionMacro.java", src, target, "set_bc")
+        return self._run_template("SetBoundaryConditionMacro.java", src, target, "set_bc", save_in_batch=True)
 
     def create_report(
         self,
@@ -232,7 +237,7 @@ class PipelineService:
             field_function=field_function,
             direction=direction,
         )
-        return self._run_template("CreateReportAndMonitorMacro.java", src, target, "create_report")
+        return self._run_template("CreateReportAndMonitorMacro.java", src, target, "create_report", save_in_batch=True)
 
     def create_section_plane(
         self,
@@ -242,7 +247,7 @@ class PipelineService:
         normal: tuple[float, float, float],
     ) -> dict[str, Any]:
         src = build_create_section_plane_macro(plane_name=plane_name, origin=origin, normal=normal)
-        return self._run_template("CreateSectionPlaneMacro.java", src, target, "create_plane")
+        return self._run_template("CreateSectionPlaneMacro.java", src, target, "create_plane", save_in_batch=True)
 
     def configure_scene(
         self,
@@ -261,7 +266,7 @@ class PipelineService:
             field_function=field_function,
             camera_preset=camera_preset,
         )
-        return self._run_template("ConfigureSceneMacro.java", src, target, "configure_scene")
+        return self._run_template("ConfigureSceneMacro.java", src, target, "configure_scene", save_in_batch=True)
 
     def inspect_mesh_pipeline(self, target: SessionTarget) -> dict[str, Any]:
         src = build_inspect_mesh_pipeline_macro()

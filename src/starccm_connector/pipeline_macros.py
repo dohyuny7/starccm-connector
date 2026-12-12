@@ -12,6 +12,12 @@ def _esc(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
+def add_batch_save(source: str) -> str:
+    """Save the .sim just before the JSON result is printed. Batch runs exit without saving otherwise."""
+    marker = f'sim.println("{JSON_START_MARKER}");'
+    return source.replace(marker, f"sim.saveState(sim.getSessionPath());\n        {marker}", 1)
+
+
 _JAVA_ESC_HELPER = (
     '    private static String esc(String s) {\n'
     '        if (s == null) return "";\n'
