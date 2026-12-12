@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -925,16 +926,44 @@ public class {class_name} extends StarMacro {{
 """
 
 
+_NUMBER_WITH_UNITS_RE = re.compile(
+    r"^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*([A-Za-z][A-Za-z0-9/^*.\-]*)\s*$"
+)
+
+
+def split_definition_units(definition: str) -> tuple[str, str | None]:
+    """Split '40 mm' into ('40', 'mm'). STAR-CCM+ expressions are unitless, so units must be set separately.
+
+    Anything that is not a plain number followed by a unit (bare numbers, expressions) is returned unchanged.
+    """
+    m = _NUMBER_WITH_UNITS_RE.match(definition)
+    return (m.group(1), m.group(2)) if m else (definition, None)
+
+
 def build_set_parameter_macro(
     name: str,
     definition: str,
     save_after: bool = False,
     class_name: str = "SetParameterMacro",
 ) -> str:
-    """Update a ScalarGlobalParameter by definition string (e.g. '40 mm', '0.04', '15 deg')."""
+    """Update a ScalarGlobalParameter ('40 mm', '-5 mm', '0.04', '${Other} * 2').
+
+    A trailing unit is applied with setDefinitionAndUnits. The new definition is evaluated; if STAR-CCM+
+    cannot evaluate it, the previous definition and units are restored and the payload carries `error`.
+    """
     pname = _esc(name)
-    pdef = _esc(definition)
-    save_line = "        sim.saveState(sim.getSessionPath());\n" if save_after else ""
+    value, units = split_definition_units(definition)
+    pval = _esc(value)
+    if units:
+        set_code = f"""        Object u = sim.getUnitsManager().hasObject("{_esc(units)}");
+        if (u == null) {{
+            error = "Unknown units: {_esc(units)}";
+        }} else {{
+            q.setDefinitionAndUnits("{pval}", (Units) u);
+        }}"""
+    else:
+        set_code = f"""        q.setDefinition("{pval}");"""
+    save_line = "            sim.saveState(sim.getSessionPath());\n" if save_after else ""
     return f"""package star.macro;
 
 import star.common.*;
@@ -944,11 +973,29 @@ public class {class_name} extends StarMacro {{
     public void execute() {{
         Simulation sim = getActiveSimulation();
         ScalarGlobalParameter p = (ScalarGlobalParameter) sim.get(GlobalParameterManager.class).getObject("{pname}");
-        String before = p.getQuantity().getDefinition();
-        p.getQuantity().setDefinition("{pdef}");
-        String after = p.getQuantity().getDefinition();
-{save_line}        sim.println("{JSON_START_MARKER}");
-        sim.println("{{\\"parameter\\": \\"{pname}\\", \\"before\\": \\"" + esc(before) + "\\", \\"after\\": \\"" + esc(after) + "\\"}}");
+        ScalarPhysicalQuantity q = p.getQuantity();
+        String before = q.getDefinition();
+        Units beforeUnits = q.getUnits();
+        String error = "";
+        double si = Double.NaN;
+{set_code}
+        if (error.isEmpty()) {{
+            try {{
+                q.evaluate();
+                si = q.getSIValue();
+            }} catch (Exception e) {{
+                error = String.valueOf(e.getMessage()).replace("\\n", " ").trim();
+                try {{
+                    q.setDefinitionAndUnits(before, beforeUnits);
+                }} catch (Exception ignored) {{
+                }}
+            }}
+        }}
+        if (error.isEmpty()) {{
+{save_line}        }}
+        String siJson = Double.isNaN(si) ? "null" : String.valueOf(si);
+        sim.println("{JSON_START_MARKER}");
+        sim.println("{{\\"parameter\\": \\"{pname}\\", \\"before\\": \\"" + esc(before) + "\\", \\"after\\": \\"" + esc(q.getDefinition()) + "\\", \\"units\\": \\"" + esc(q.getUnits().getPresentationName()) + "\\", \\"si_value\\": " + siJson + ", \\"error\\": \\"" + esc(error) + "\\"}}");
         sim.println("{JSON_END_MARKER}");
     }}
 

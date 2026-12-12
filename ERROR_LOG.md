@@ -12,16 +12,17 @@ Running log of mistakes, connector bugs, issues that still need fixing, and fixe
 
 ## Open Issues (Needs Fixing)
 
-### 24. `set_parameter` reports success for definitions STAR-CCM+ cannot compile (e.g. unit suffixes)
-- **Date:** 2026-12-11 (found during a live 2D cylinder benchmark run)
-- **Symptom:** `set_parameter("Base_Size", "2.0 m")` returns `{"before": "2.0", "after": "2.0 m"}` with success, but the server logs `Unable to compile expression "2.0 m"` / `syntax error`, and every dependent expression (`${Base_Size}` on the mesh BaseSize) then fails with `Cannot evaluate expression`. Meshing fails later with no obvious link to the parameter.
-- **Cause:** STAR-CCM+ expression definitions are unitless (evaluated in the parameter's own units); the tool docstring's examples (`'40 mm'`, `'-5 mm'`) are invalid. The macro only echoes `getDefinition()` and never evaluates the quantity, so the error is invisible.
-- **Needs:** validate in the macro (evaluate `p.getQuantity().getSIValue()` / catch the server error and fail), fix the docstring examples to bare numbers (in the parameter's units), and consider accepting a separate `units` argument.
-- **Workaround:** pass bare numbers in the parameter's own units (e.g. `"0.04"` for a length parameter in m).
+_(None currently open.)_
 
 ---
 
 ## Fixed Issues
+
+### 24. `set_parameter` reported success for definitions STAR-CCM+ cannot compile (e.g. unit suffixes)
+- **Date:** 2026-12-11 (found during a live 2D cylinder benchmark run)
+- **Symptom:** `set_parameter("Base_Size", "2.0 m")` returned success, but the server logged `Unable to compile expression "2.0 m"`, and every dependent expression (`${Base_Size}` on the mesh BaseSize) then failed with `Cannot evaluate expression`, so meshing broke later with no obvious cause.
+- **Cause:** STAR-CCM+ expression definitions are unitless; `setDefinition` never throws on a bad expression (only `evaluate()` / `getSIValue()` do), and the macro only echoed `getDefinition()`.
+- **Fix:** `split_definition_units` in `pipeline_macros.py` turns `'40 mm'` into value + units, applied with `setDefinitionAndUnits` (unknown units → error). The macro then calls `evaluate()`; on failure it restores the previous definition and units and returns `error`, and `PipelineService.set_parameter` sets `success=false`. Payload now includes `units` and `si_value`. A bare number is taken in the parameter's current units. Verified live on v2506: `'40 mm'` → 0.04 m, `'-5 mm'` → -0.005 m, unknown units and `${Nope} * 2` rejected with the old value kept.
 
 ### 20 & 21. `GroupsManager.groupObjects(...)` copies/duplicates `<name> 2` folders
 - **Date:** 2026-12-11

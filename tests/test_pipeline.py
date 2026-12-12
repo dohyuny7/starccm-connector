@@ -241,3 +241,44 @@ def test_real_v2506_pipeline_macros_compile_with_javac(tmp_path: Path) -> None:
     for src in macros:
         res = compiler.compile_source(src)
         assert res.success, f"Pipeline macro {res.class_name} failed javac:\n{res.raw_output}"
+
+
+def test_split_definition_units() -> None:
+    from starccm_connector.pipeline_macros import split_definition_units
+
+    assert split_definition_units("40 mm") == ("40", "mm")
+    assert split_definition_units("-5 mm") == ("-5", "mm")
+    assert split_definition_units("15deg") == ("15", "deg")
+    assert split_definition_units("1e-3 m") == ("1e-3", "m")
+    assert split_definition_units("0.04") == ("0.04", None)
+    assert split_definition_units("${Base_Size} * 2") == ("${Base_Size} * 2", None)
+
+
+def test_set_parameter_macro_sets_units_and_validates() -> None:
+    with_units = build_set_parameter_macro("Base_Size", "40 mm")
+    assert 'hasObject("mm")' in with_units
+    assert 'setDefinitionAndUnits("40"' in with_units
+    assert "evaluate()" in with_units
+    plain = build_set_parameter_macro("Base_Size", "0.04")
+    assert 'setDefinition("0.04")' in plain
+    assert "hasObject" not in plain
+    assert "evaluate()" in plain
+
+
+def test_set_parameter_fails_when_star_rejects_definition(tmp_path: Path) -> None:
+    from starccm_connector.models import MacroExecutionResult
+    from starccm_connector.pipeline import PipelineService
+
+    class RejectingRunner(MockStarRunner):
+        def run_macro(self, macro_path, target, timeout_seconds=None, mock_hint=None):
+            return MacroExecutionResult(
+                success=True, exit_code=0, duration_seconds=0.1,
+                payload={"parameter": "Base_Size", "error": 'Cannot evaluate expression "2.0 x"'},
+            )
+
+    cfg = ConnectorConfig(backend="mock", sandbox_dir=tmp_path / "sb")
+    pipeline = PipelineService(cfg, RejectingRunner(cfg))
+    target = SessionTarget(mode=SessionMode.LIVE, host="localhost", port=47827)
+    res = pipeline.set_parameter(target, "Base_Size", "2.0 x")
+    assert res["success"] is False
+    assert "Cannot evaluate" in res["payload"]["error"]

@@ -618,7 +618,9 @@ def build_server(config: ConnectorConfig | None = None) -> MCPServer:
         port: int | None = None,
         np: int | None = None,
     ) -> dict[str, Any]:
-        """Set a ScalarGlobalParameter definition (e.g. Base_Size='40 mm', dFRH='-5 mm')."""
+        """Set a ScalarGlobalParameter: '40 mm', '-5 mm', '0.04' (parameter's current units) or an expression.
+        A trailing unit is applied separately (STAR-CCM+ expressions are unitless). The value is evaluated;
+        on failure the old definition is restored and success=false with `payload.error`."""
         target = sessions.default_target(mode=mode, sim_path=sim_path, host=host, port=port, np=np)
         return pipeline.set_parameter(target=target, name=name, definition=definition, save_after=save_after)
 

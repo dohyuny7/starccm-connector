@@ -290,7 +290,10 @@ class PipelineService:
         save_after: bool = False,
     ) -> dict[str, Any]:
         src = build_set_parameter_macro(name=name, definition=definition, save_after=save_after)
-        return self._run_template("SetParameterMacro.java", src, target, "set_parameter")
+        result = self._run_template("SetParameterMacro.java", src, target, "set_parameter")
+        if result["payload"].get("error"):
+            result["success"] = False
+        return result
 
     def clear_mesh_and_solution(self, target: SessionTarget, save_after: bool = True) -> dict[str, Any]:
         src = build_clear_mesh_and_solution_macro(save_after=save_after)
